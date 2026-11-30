@@ -559,9 +559,41 @@ body.has-bulk #toasts{bottom:92px}
   html{scroll-behavior:auto}
 }
 
-/* ---- Fix (not in the prototype): header overflowed on phones under ~560px wide.
-   "Post a Bounty" is already in the mobile menu, so it leaves the top bar; Connect Wallet becomes icon-only. ---- */
+/* =====================================================================
+   MOBILE FIXES (not in the prototype)
+   ===================================================================== */
+
+/* Safety net: nothing may widen the page sideways on phones */
+html{overflow-x:clip}
+
+/* Grid children must be allowed to shrink below their content width */
+.post-grid>*,.dash-grid>*,.learn-grid>*,.board-grid>*,.hero .wrap>*{min-width:0}
+
+@media (max-width:760px){
+  /* Home · leaderboard preview: drop the project tag so rows fit */
+  .mini-row{gap:9px;padding:9px 6px}
+  .mini-row .ptag{display:none}
+  .mini-row .er{font-size:11.5px}
+}
+
 @media (max-width:560px){
+  /* Header: "Post a Bounty" lives in the menu; wallet buttons go compact */
   #postCta{display:none}
   #walletSlot .wtxt{display:none}
+  .top{gap:8px}
+  .tright{gap:6px;margin-left:auto}
+  .lsub{display:none}
+  .wchip{padding:4px 10px 4px 4px;gap:6px}
+  .wchip .avatar{width:22px!important;height:22px!important;font-size:8px!important}
+
+  /* Opportunities tabs: 2 × 2 grid instead of a sideways-scrolling strip */
+  .tabs{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+  .tab{padding:10px 8px;font-size:13px}
+}
+
+@media (max-width:400px){
+  /* Smallest phones: sound toggle moves out of the way, logo text shrinks */
+  #sndBtn{display:none}
+  .lword{font-size:13px}
+  .lmark{width:32px;height:32px}
 }

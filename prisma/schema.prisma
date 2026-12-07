@@ -1,0 +1,472 @@
+// Toro Tribe — database schema (phase 2)
+// PostgreSQL + Prisma 7.
+//
+// Design rules
+// 1. Money never lives in a single "balance" column. Every Toro$ movement is a row in
+//    LedgerEntry; a balance is the sum of a user's entries. That gives a full audit trail
+//    and maps 1:1 to ToroNet transactions in phase 3 (txHash).
+// 2. Every bounty reward sits in an Escrow row: LOCKED → RELEASED (to the claimer) or REFUNDED (to the builder).
+// 3. Integrity changes are logged in IntegrityEvent; User.integrity is the cached total.
+// 4. Toro$ amounts use Decimal(38,18) so they match on-chain token precision exactly.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── enums ─────────────────────────────
+
+enum Category {
+  Tech
+  Creative
+  Content
+  Language
+  Field
+  Community
+}
+
+enum BountyStatus {
+  OPEN
+  CLAIMED
+  REVIEW
+  DONE
+  CANCELLED
+}
+
+enum DeliveryDecision {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+enum EscrowStatus {
+  LOCKED
+  RELEASED
+  REFUNDED
+}
+
+enum LedgerType {
+  BOUNTY_PAYOUT // + claimer, escrow released
+  ESCROW_LOCK // − builder, bounty posted / reward raised
+  ESCROW_REFUND // + builder, bounty cancelled / reward lowered
+  COURSE_REWARD // + academy completion
+  MILESTONE_GRANT // + incubator milestone verified
+  AMBASSADOR_REWARD // + verified ambassador activity
+  HACKATHON_PRIZE // + hackathon winnings
+  DEPOSIT // + from ToroNet wallet (phase 3)
+  WITHDRAWAL // − to ToroNet wallet (phase 3)
+  ADJUSTMENT // ± admin correction (always with a note)
+}
+
+enum IntegrityReason {
+  BOUNTY_DELIVERED
+  BOUNTY_APPROVED_AS_BUILDER
+  COURSE_COMPLETED
+  MILESTONE_VERIFIED
+  AMBASSADOR_ACTIVITY
+  WALLET_VERIFIED
+  LATE_DELIVERY
+  ADJUSTMENT
+}
+
+enum Tier {
+  CHAMPION
+  COUNTRY_LEAD
+  REGIONAL
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum MilestoneState {
+  TODO
+  PENDING
+  PAID
+}
+
+enum ActivityType {
+  MEETUP
+  MERCHANT
+  RECRUIT
+}
+
+enum ActivityStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  CANCELLED
+}
+
+enum BookingStatus {
+  BOOKED
+  CANCELLED
+  ATTENDED
+}
+
+enum Role {
+  MEMBER
+  ADMIN
+}
+
+// ───────────────────────────── people ─────────────────────────────
+
+model User {
+  id             String   @id @default(cuid())
+  walletAddress  String   @unique // ToroNet wallet = identity
+  name           String
+  handle         String   @unique // e.g. "@david_f"
+  region         String?
+  role           Role     @default(MEMBER)
+  integrity      Int      @default(0) // cached sum of IntegrityEvent.delta, 0–100
+  walletVerified Boolean  @default(false)
+  projectId      String? // main project affiliation shown on the board
+  muted          Boolean  @default(false)
+  seenGuide      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project         Project?               @relation(fields: [projectId], references: [id])
+  postedBounties  Bounty[]               @relation("BountyBuilder")
+  claimedBounties Bounty[]               @relation("BountyClaimer")
+  deliveries      Delivery[]
+  ledger          LedgerEntry[]
+  integrityEvents IntegrityEvent[]
+  watches         Watch[]
+  savedViews      SavedView[]
+  enrollments     Enrollment[]
+  mentorBookings  MentorBooking[]
+  hackathonTeams  HackathonTeam[]
+  incubatorApps   IncubatorApplication[]
+  ambassador      AmbassadorProfile?
+  newsReads       NewsRead[]
+  newsletter      NewsletterSubscriber?
+
+  @@index([integrity])
+}
+
+model Project {
+  id   String @id // slug: torobuild, connectworld, agrifi…
+  name String
+  tag  String // "Layer 1", "Payments"…
+  hue  String // brand shade for tags
+
+  bounties Bounty[]
+  members  User[]
+  mentors  Mentor[]
+  news     NewsPost[]
+}
+
+// ───────────────────────────── bounties ─────────────────────────────
+
+model Bounty {
+  id           String       @id @default(cuid())
+  title        String       @db.VarChar(90)
+  description  String       @db.VarChar(600)
+  terms        String[]
+  category     Category
+  reward       Decimal      @db.Decimal(38, 18)
+  minIntegrity Int          @default(0)
+  status       BountyStatus @default(OPEN)
+  projectId    String
+  builderId    String
+  claimerId    String?
+  claimedAt    DateTime?
+  completedAt  DateTime?
+  cancelledAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  project    Project    @relation(fields: [projectId], references: [id])
+  builder    User       @relation("BountyBuilder", fields: [builderId], references: [id])
+  claimer    User?      @relation("BountyClaimer", fields: [claimerId], references: [id])
+  escrow     Escrow?
+  deliveries Delivery[]
+  watches    Watch[]
+
+  @@index([status, createdAt])
+  @@index([projectId, status])
+  @@index([builderId])
+  @@index([claimerId])
+}
+
+/// One per submission — a bounty can have several if the builder requests changes.
+model Delivery {
+  id          String           @id @default(cuid())
+  bountyId    String
+  userId      String
+  note        String
+  proofUrl    String?
+  decision    DeliveryDecision @default(PENDING)
+  reviewNote  String? // the builder's review quote shown on completed bounties
+  rating      Int? // 1–5, feeds Integrity
+  submittedAt DateTime         @default(now())
+  reviewedAt  DateTime?
+
+  bounty Bounty @relation(fields: [bountyId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@index([bountyId, submittedAt])
+}
+
+model Escrow {
+  id        String       @id @default(cuid())
+  bountyId  String       @unique
+  amount    Decimal      @db.Decimal(38, 18)
+  status    EscrowStatus @default(LOCKED)
+  lockTx    String? // ToroNet tx hash (phase 3)
+  settleTx  String? // release / refund tx hash (phase 3)
+  lockedAt  DateTime     @default(now())
+  settledAt DateTime?
+
+  bounty Bounty @relation(fields: [bountyId], references: [id])
+}
+
+model Watch {
+  userId    String
+  bountyId  String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bounty Bounty @relation(fields: [bountyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, bountyId])
+}
+
+model SavedView {
+  id       String @id @default(cuid())
+  userId   String
+  name     String @db.VarChar(24)
+  filters  Json // { q, project, cat, sort, elig }
+  position Int // drag-to-reorder order
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, position])
+}
+
+// ───────────────────────────── money & trust ─────────────────────────────
+
+model LedgerEntry {
+  id        String     @id @default(cuid())
+  userId    String
+  amount    Decimal    @db.Decimal(38, 18) // signed: + credit, − debit
+  type      LedgerType
+  refType   String? // "Bounty", "Course", "Milestone", "AmbassadorActivity"…
+  refId     String?
+  note      String?
+  txHash    String? // ToroNet tx (phase 3)
+  createdAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([refType, refId])
+}
+
+model IntegrityEvent {
+  id        String          @id @default(cuid())
+  userId    String
+  delta     Int
+  reason    IntegrityReason
+  refId     String?
+  createdAt DateTime        @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── learn ─────────────────────────────
+
+model Course {
+  id             String   @id // c1, c2…
+  title          String
+  level          String
+  minutes        Int
+  reward         Decimal  @db.Decimal(38, 18)
+  integrityBoost Int
+  hue            String
+  lessons        String[] // ordered lesson titles
+
+  enrollments Enrollment[]
+}
+
+model Enrollment {
+  userId      String
+  courseId    String
+  lessonsDone Int       @default(0)
+  enrolledAt  DateTime  @default(now())
+  completedAt DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@id([userId, courseId])
+}
+
+model Mentor {
+  id          String   @id
+  name        String
+  role        String
+  region      String
+  expertise   String[]
+  slots       Int
+  sessionDate String // display label, e.g. "Dec 3 · 6pm WAT"
+  projectId   String
+
+  project  Project         @relation(fields: [projectId], references: [id])
+  bookings MentorBooking[]
+}
+
+model MentorBooking {
+  id        String        @id @default(cuid())
+  userId    String
+  mentorId  String
+  status    BookingStatus @default(BOOKED)
+  createdAt DateTime      @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mentor Mentor @relation(fields: [mentorId], references: [id])
+
+  @@index([mentorId, status])
+}
+
+model Hackathon {
+  id          String  @id
+  title       String
+  dates       String
+  place       String
+  prize       Decimal @db.Decimal(38, 18)
+  teamSize    String // "2–5"
+  description String
+  hue         String
+
+  teams HackathonTeam[]
+}
+
+model HackathonTeam {
+  id          String   @id @default(cuid())
+  hackathonId String
+  captainId   String
+  name        String   @db.VarChar(30)
+  size        Int
+  createdAt   DateTime @default(now())
+
+  hackathon Hackathon @relation(fields: [hackathonId], references: [id])
+  captain   User      @relation(fields: [captainId], references: [id], onDelete: Cascade)
+
+  @@unique([hackathonId, captainId])
+}
+
+model IncubatorApplication {
+  id          String            @id @default(cuid())
+  userId      String
+  cohort      Int               @default(2)
+  projectName String            @db.VarChar(40)
+  pitch       String            @db.VarChar(160)
+  track       String
+  status      ApplicationStatus @default(PENDING)
+  createdAt   DateTime          @default(now())
+  decidedAt   DateTime?
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  milestones Milestone[]
+
+  @@unique([userId, cohort])
+}
+
+model Milestone {
+  id            String         @id @default(cuid())
+  applicationId String
+  position      Int // 1, 2, 3 — must be paid in order
+  label         String
+  amount        Decimal        @db.Decimal(38, 18)
+  state         MilestoneState @default(TODO)
+  submittedAt   DateTime?
+  paidAt        DateTime?
+
+  application IncubatorApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, position])
+}
+
+// ───────────────────────────── lead ─────────────────────────────
+
+model AmbassadorProfile {
+  id         String            @id @default(cuid())
+  userId     String            @unique
+  status     ApplicationStatus @default(PENDING)
+  tier       Tier?
+  region     String
+  city       String
+  why        String            @db.VarChar(400)
+  appliedAt  DateTime          @default(now())
+  approvedAt DateTime?
+
+  user       User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activities AmbassadorActivity[]
+}
+
+model AmbassadorActivity {
+  id           String         @id @default(cuid())
+  ambassadorId String
+  type         ActivityType
+  count        Int
+  city         String
+  note         String
+  reward       Decimal        @db.Decimal(38, 18) // count × rate at submission time
+  status       ActivityStatus @default(PENDING)
+  createdAt    DateTime       @default(now())
+  verifiedAt   DateTime?
+
+  ambassador AmbassadorProfile @relation(fields: [ambassadorId], references: [id], onDelete: Cascade)
+
+  @@index([ambassadorId, createdAt])
+}
+
+// ───────────────────────────── news ─────────────────────────────
+
+model NewsPost {
+  id          String   @id // slug
+  projectId   String
+  title       String
+  dek         String
+  author      String
+  quote       String
+  body        String[] // paragraphs
+  minutes     Int
+  publishedAt DateTime
+
+  project Project    @relation(fields: [projectId], references: [id])
+  reads   NewsRead[]
+
+  @@index([publishedAt])
+}
+
+model NewsRead {
+  userId String
+  postId String
+  readAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post NewsPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([userId, postId])
+}
+
+model NewsletterSubscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  userId    String?  @unique
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}

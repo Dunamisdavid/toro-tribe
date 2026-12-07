@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { BountyCard } from '@/components/BountyCard';
 import { Constellation } from '@/components/Constellation';
-import { Arrow, Book, Cal, Clock, Coin, Flag, Hammer, Plus, Rocket, Shield, Star, Target, WalletIcon, X } from '@/components/icons';
+import { Arrow, Book, Cal, Clock, Coin, Flag, Hammer, Plus, Rocket, Shield, Star, Target, WalletIcon } from '@/components/icons';
 import { Avatar, CountUp, IBadge, PTag, cssVars } from '@/components/ui';
 import { COURSES, NEWS, P } from '@/lib/data';
 import { useStore } from '@/lib/store';
@@ -42,7 +42,7 @@ function LiveChip() {
 }
 
 export default function Home() {
-  const { S, update, boardRows, myRank } = useStore();
+  const { S, boardRows, myRank } = useStore();
   const open = S.bounties.filter((b) => b.status === 'open');
   const escrow = open.reduce((a, b) => a + b.reward, 0);
   const top = boardRows().slice(0, 5);
@@ -54,25 +54,13 @@ export default function Home() {
       <Constellation />
       <div className="wrap">
         <div>
-          <span className="hkick rv in"><span className="dot" />THE ASPIRATIONS ECONOMY · TORONET</span>
-          <h1 className="rv in" style={cssVars({ '--d': 1 })}>Earn by doing.<span className="l2">Fulfill your <span className="grad-gold">Aspirations.</span></span></h1>
-          <p className="hsub rv in" style={cssVars({ '--d': 2 })}>ToroTeams is where the versatile ToroNet community comes together. Builders find talent. Fulfillers get work done. Aspirers earn Toro$ to fund their aspirations.</p>
+          {/* Headline: line 1 animates in first, line 2 follows */}
+          <h1 className="hero-title"><span className="ln ln1">Earn by doing.</span><span className="ln ln2">Fulfill your <span className="grad-gold">Aspirations.</span></span></h1>
+          <p className="hsub rv in" style={cssVars({ '--d': 2 })}>Toro Tribe is where the versatile ToroNet community comes together. Builders find talent. Fulfillers get work done. Aspirers earn Toro$ to fund their aspirations.</p>
           <div className="hctas rv in" style={cssVars({ '--d': 3 })}>
             <Link className="btn btn-gold btn-lg" href="/post"><Plus s={15} /> Post a Bounty</Link>
             <Link className="btn btn-ghost btn-lg" href="/bounties">Start Earning <Arrow s={15} /></Link>
           </div>
-          <div className="hstats rv in" style={cssVars({ '--d': 4 })}>
-            <div className="hstat"><div className="v"><CountUp to={open.length} /></div><div className="l">Open bounties</div></div>
-            <div className="hstat"><div className="v"><CountUp to={escrow} /> <small>T$</small></div><div className="l">Locked in escrow</div></div>
-            <div className="hstat"><div className="v"><CountUp to={50} /></div><div className="l">Aspirers ranked</div></div>
-            <div className="hstat"><div className="v"><CountUp to={16} /></div><div className="l">Cities active</div></div>
-          </div>
-          {!S.seenGuide && (
-            <div className="gbanner rv in" style={cssVars({ '--d': 5 })}>
-              <span>👋</span><span>New to the tribe? See how bounties, escrow and Integrity work in the 2-minute guide. <Link href="/guide">How it Works →</Link></span>
-              <button className="ibtn" title="Dismiss" onClick={() => update((s) => { s.seenGuide = true; })}><X s={11} /></button>
-            </div>
-          )}
         </div>
         <div className="paths">
           <LiveChip />
@@ -86,29 +74,39 @@ export default function Home() {
             <span className="go"><Arrow s={15} /></span>
             <div className="role">Builders · Fulfillers</div>
             <h3>I want to Get Work Done <Hammer s={18} /></h3>
-            <p>Lock Toro$ in escrow, set a minimum Integrity Score, and mobilize talent that is invested in ToroNet.</p>
+            <p>Mobilize talents that are invested in the Toronet Ecosystem.</p>
           </Link>
+        </div>
+      </div>
+    </section>
+    <section className="statband" aria-label="Toro Tribe in numbers">
+      <div className="wrap">
+        <div className="statgrid">
+          <div className="stat-cell rv"><div className="v"><CountUp to={open.length} /></div><div className="l">Open bounties</div></div>
+          <div className="stat-cell rv" style={cssVars({ '--d': 1 })}><div className="v"><CountUp to={escrow} /> <small>T$</small></div><div className="l">Locked in escrow</div></div>
+          <div className="stat-cell rv" style={cssVars({ '--d': 2 })}><div className="v"><CountUp to={50} /></div><div className="l">Aspirers ranked</div></div>
+          <div className="stat-cell rv" style={cssVars({ '--d': 3 })}><div className="v"><CountUp to={16} /></div><div className="l">Cities active</div></div>
         </div>
       </div>
     </section>
     <Ticker />
     <div className="wrap">
+      <section className="sect" style={cssVars({ '--acc': 'var(--gold)' })}>
+        <div className="sect-head rv"><div><div className="kicker">Earn by Doing</div><h2>Latest bounties</h2></div><Link className="more" href="/bounties">View the task board <Arrow s={13} /></Link></div>
+        <div className="bgrid bgrid-4">{open.slice(0, 4).map((b, i) => <BountyCard key={b.id} b={b} i={i} />)}</div>
+      </section>
+
       <section className="sect" id="pillars" style={cssVars({ '--acc': 'var(--gold)' })}>
         <div className="sect-head rv"><div><div className="kicker">Three pillars of growth</div><h2>Work. Learn. Lead.</h2></div></div>
         <div className="pillars">
           <Link className="pillar rv" style={cssVars({ '--ph': '#C68642', '--d': 0 })} href="/bounties"><span className="idx">01</span><span className="pic"><Target s={20} /></span><h3>Work</h3><div className="tag">Bounties</div><p>Fulfill your Aspiration. Complete real tasks for ToroNet projects and earn Toro$.</p><span className="go">Explore bounties <Arrow s={13} /></span></Link>
           <Link className="pillar rv" style={cssVars({ '--ph': '#D4A573', '--d': 1 })} href="/opportunities"><span className="idx">02</span><span className="pic"><Book s={20} /></span><h3>Learn</h3><div className="tag">Opportunities</div><p>Close the gap. Find incubators, mentorships, hackathons, and training through ToroTribe.</p><span className="go">Grow yourself <Arrow s={13} /></span></Link>
-          <Link className="pillar rv" style={cssVars({ '--ph': '#CC955A', '--d': 2 })} href="/ambassadors"><span className="idx">03</span><span className="pic"><Flag s={20} /></span><h3>Lead</h3><div className="tag">Ambassadors</div><p>Grow the network. Become an Ambassador, guide your community, and earn Toro$ for verified impact.</p><span className="go">Be the local node <Arrow s={13} /></span></Link>
+          <Link className="pillar rv" style={cssVars({ '--ph': '#CC955A', '--d': 2 })} href="/ambassadors"><span className="idx">03</span><span className="pic"><Flag s={20} /></span><h3>Lead</h3><div className="tag">Ambassadors</div><p>Grow the network. Become an Ambassador, guide your community, and earn Toro$ for verified impact.</p><span className="go">Be a Toronet Ambassador <Arrow s={13} /></span></Link>
         </div>
       </section>
 
-      <section className="sect" style={cssVars({ '--acc': 'var(--gold)' })}>
-        <div className="sect-head rv"><div><div className="kicker">Live feed</div><h2>Latest bounties</h2></div><Link className="more" href="/bounties">View the task board <Arrow s={13} /></Link></div>
-        <div className="bgrid">{open.slice(0, 4).map((b, i) => <BountyCard key={b.id} b={b} i={i} />)}</div>
-      </section>
-
       <section className="sect" style={cssVars({ '--acc': 'var(--vio)' })}>
-        <div className="sect-head rv"><div><div className="kicker" style={cssVars({ '--acc': 'var(--vio)' })}>Learn · close the gap</div><h2>Latest courses &amp; programs</h2></div><Link className="more" href="/opportunities" style={cssVars({ '--acc': 'var(--vio)' })}>All opportunities <Arrow s={13} /></Link></div>
+        <div className="sect-head rv"><div><div className="kicker" style={cssVars({ '--acc': 'var(--vio)' })}>Get the right knowledge. Fulfil Your Aspirations</div><h2>Latest courses &amp; programs</h2></div><Link className="more" href="/opportunities" style={cssVars({ '--acc': 'var(--vio)' })}>All opportunities <Arrow s={13} /></Link></div>
         <div className="learn-grid">
           <div>
             {COURSES.slice(0, 3).map((c, i) => {
@@ -128,7 +126,7 @@ export default function Home() {
             <h3 className="disp" style={{ fontSize: 19, margin: '10px 0 8px' }}>Your Ambition is the Next Big Asset.</h3>
             <p className="mut" style={{ fontSize: 13 }}>Milestone-based grant funding in Toro$ to build your project. Eight weeks, twelve teams, one demo day.</p>
             <div className="alumni"><span className="alum">M1 · 500 T$</span><span className="alum">M2 · 750 T$</span><span className="alum">M3 · 1,250 T$</span></div>
-            <p className="dim" style={{ fontSize: 11.5, marginTop: 12 }}><Cal s={11} /> Closes Dec 20, 2026 · Cohort 1 alumni: SusuPay, FarmLedger, RecycleRadar</p>
+            <p className="dim" style={{ fontSize: 11.5, marginTop: 12 }}><Cal s={11} /> Dates: Coming soon · Cohort 1 alumni: SusuPay, FarmLedger, RecycleRadar</p>
             <Link className="btn btn-net btn-sm" href="/opportunities?tab=incubator" style={{ marginTop: 14 }}><Rocket s={13} /> {inc === 'accepted' ? 'Open your milestones' : inc === 'pending' ? 'Application in review' : 'Apply to Cohort 2'}</Link>
           </div>
         </div>
@@ -138,7 +136,7 @@ export default function Home() {
         <div className="lead-band card rv">
           <div style={{ flex: 1, minWidth: 240 }}>
             <div className="kicker" style={cssVars({ '--acc': 'var(--mag)' })}>Lead · verified impact</div>
-            <h2 style={{ marginTop: 10 }}>Be the local node.</h2>
+            <h2 style={{ marginTop: 10 }}>Be a Toronet Ambassador</h2>
             <p>Ambassadors represent ToroNet in their communities, onboard Fulfillers to ConnectWorld, and recruit Aspirers — earning Toro$ per verified attendee, merchant and recruit.</p>
           </div>
           <Link className="btn btn-lg" style={{ background: 'var(--gMag)', color: '#1E140A' }} href="/ambassadors"><Flag s={15} /> {S.ambassador.status === 'approved' ? 'Open your dashboard' : 'Become an Ambassador'}</Link>
@@ -155,7 +153,7 @@ export default function Home() {
           </div>
           <div className="card panel rv" style={{ ...cssVars({ '--d': 1 }), borderColor: 'rgba(187,124,57,.35)' }}>
             <h3 style={{ color: 'var(--mint)' }}><Shield s={16} /> What is the Integrity Score?</h3>
-            <p className="mut" style={{ fontSize: 13 }}>Your Integrity Score rises when you complete bounties on time, get positive reviews from Builders, and verify your identity in the ToroNet Wallet. A high Integrity Score unlocks higher-paying bounties and Ambassador status.</p>
+            <p className="mut" style={{ fontSize: 13 }}>Your Integrity Score rises when you complete bounties on time and get positive reviews from Builders. A high Integrity Score unlocks higher-paying bounties and Ambassador status.</p>
             <div className="lb-inputs"><span className="m"><Clock s={11} /> On-time delivery</span><span className="m"><Star s={11} /> Builder reviews</span><span className="m"><WalletIcon s={11} /> Verified identity</span></div>
             {w.connected ? (
               <div className="reqmeter" style={{ marginTop: 14 }}><div className="row"><span>Your score</span><span className="mono" style={{ color: 'var(--mint)' }}>{w.integrity} / 100 · rank #{myRank()}</span></div><div className="prog"><i style={{ width: `${w.integrity}%` }} /></div></div>

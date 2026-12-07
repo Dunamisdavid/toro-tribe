@@ -597,3 +597,31 @@ html{overflow-x:clip}
   .lword{font-size:13px}
   .lmark{width:32px;height:32px}
 }
+
+/* =====================================================================
+   REVIEW CHANGES · Dec 2026
+   ===================================================================== */
+
+/* Hero headline: "Earn by doing." animates in first, "Fulfill your Aspirations." follows */
+.hero-title .ln{display:block;opacity:0;transform:translateY(22px);filter:blur(6px);animation:heroLine .8s cubic-bezier(.22,1,.36,1) forwards}
+.hero-title .ln1{animation-delay:.15s}
+.hero-title .ln2{animation-delay:1.05s}
+@keyframes heroLine{to{opacity:1;transform:none;filter:none}}
+@media (prefers-reduced-motion:reduce){.hero-title .ln{opacity:1;transform:none;filter:none;animation:none}}
+
+/* Number counters: their own section under the hero */
+.statband{position:relative;padding:8px 0 34px}
+.statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stat-cell{padding:20px 22px;border-radius:var(--rl);background:var(--surf);border:1px solid var(--line)}
+.stat-cell .v{font-family:var(--disp);font-weight:800;font-size:clamp(24px,3vw,34px);color:var(--gold);line-height:1.1}
+.stat-cell .v small{font-size:.5em;color:var(--mut);font-weight:700}
+.stat-cell .l{margin-top:6px;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+
+/* Home "Earn by Doing" bounties: exactly 4 per row on desktop */
+.bgrid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:1120px){.bgrid-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){
+  .statgrid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .stat-cell{padding:16px}
+}
+@media (max-width:640px){.bgrid-4{grid-template-columns:1fr}}

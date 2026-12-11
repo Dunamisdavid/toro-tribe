@@ -5,11 +5,11 @@
   Safe to re-run: it wipes the demo tables first.
 */
 import 'dotenv/config';
-import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Tier, type Category } from '../src/generated/prisma/client';
 import { COURSES, HACKS, MENTORS, NEWS, P, seed } from '../src/lib/data';
+import { makePgAdapter, transactionOptions } from '../src/lib/server/pgAdapter';
 
-const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
+const db = new PrismaClient({ adapter: makePgAdapter(), transactionOptions });
 const TIER: Record<string, Tier> = { champion: 'CHAMPION', lead: 'COUNTRY_LEAD', regional: 'REGIONAL' };
 const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 let walletN = 0;

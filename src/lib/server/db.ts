@@ -1,6 +1,6 @@
 import 'server-only';
-import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
+import { makePgAdapter, transactionOptions } from './pgAdapter';
 
 /*
   One Prisma client for the whole app.
@@ -9,11 +9,5 @@ import { PrismaClient } from '@/generated/prisma/client';
 */
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-function createClient() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is not set — copy .env.example to .env and fill it in.');
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
-}
-
-export const db = globalForPrisma.prisma ?? createClient();
+export const db = globalForPrisma.prisma ?? new PrismaClient({ adapter: makePgAdapter(), transactionOptions });
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db;

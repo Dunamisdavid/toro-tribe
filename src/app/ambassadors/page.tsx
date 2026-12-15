@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Arrow, Book, Bull, Check, Clock, Coin, Flag, Globe, Rocket, Shield, Spark, Users, WalletIcon, X } from '@/components/icons';
 import { Avatar, TierBadge, cssVars } from '@/components/ui';
 import { REGIONS, TIERS } from '@/lib/data';
@@ -192,7 +192,8 @@ function Pending() {
 
 /* ================= DASHBOARD ================= */
 function Dashboard() {
-  const { S, update, toast, boardRows } = useStore();
+  const { S, update, toast, boardRows, opp, loadOpp } = useStore();
+  useEffect(() => { void loadOpp(); }, [loadOpp]); // the training check reads Academy progress
   const a = S.ambassador, w = S.wallet;
   const [act, setActState] = useState(actDraft);
   const setAct = (patch: Partial<typeof act>) => setActState((x) => (actDraft = { ...x, ...patch }));

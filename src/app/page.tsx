@@ -42,12 +42,13 @@ function LiveChip() {
 }
 
 export default function Home() {
-  const { S, boardRows, myRank } = useStore();
+  const { S, boardRows, myRank, opp, loadOpp } = useStore();
+  useEffect(() => { void loadOpp(); }, [loadOpp]); // course progress + incubator status
   const open = S.bounties.filter((b) => b.status === 'open');
   const escrow = open.reduce((a, b) => a + b.reward, 0);
   const top = boardRows().slice(0, 5);
   const w = S.wallet;
-  const inc = S.apps.incubator.status;
+  const inc = opp?.incubator.status ?? 'none';
 
   return (<>
     <section className="hero" id="hero">
@@ -110,13 +111,13 @@ export default function Home() {
         <div className="learn-grid">
           <div>
             {COURSES.slice(0, 3).map((c, i) => {
-              const st = S.courses[c.id]; const done = !!st && st.done >= c.lessons.length;
+              const st = opp?.courses.find((x) => x.id === c.id); const done = !!st?.completed;
               return (
                 <div key={c.id} className="card crow rv" style={cssVars({ '--d': i })}>
                   <span className="ic" style={{ color: c.hue, background: `color-mix(in srgb,${c.hue} 12%,transparent)` }}><Book s={18} /></span>
                   <div className="t"><b>{c.title}</b><small>{c.lessons.length} lessons · {c.mins} min · {c.level}{done ? ' · ✓ completed' : ''}</small></div>
                   <span className="tcoin"><Coin s={13} /> +{c.reward}</span>
-                  <Link className="btn btn-ghost btn-sm" href="/opportunities?tab=academy">{done ? 'Review' : st ? 'Continue' : 'Enroll'}</Link>
+                  <Link className="btn btn-ghost btn-sm" href="/opportunities?tab=academy">{done ? 'Review' : st?.enrolled ? 'Continue' : 'Enroll'}</Link>
                 </div>
               );
             })}

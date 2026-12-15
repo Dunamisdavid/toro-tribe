@@ -8,10 +8,11 @@
 */
 import { createContext, use, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'react-dom';
-import { TIERS, seed } from './data';
+import { P, TIERS, seed } from './data';
 import { api, type ApiErr, type MeDto, toBounty, toWallet } from './api';
 import type { BountyDto } from './server/bounties';
-import type { AppState, Bounty, Member } from './types';
+import type { MemberDto } from './server/members';
+import type { AppState, Bounty, Member, ProjectId } from './types';
 import { burst, setMuted, sfx } from './fx';
 import { clamp, clone, fmt, now } from './utils';
 import { Check, Coin, Flag, Lock, Rocket, Spark, Trash, WalletIcon } from '@/components/icons';
@@ -55,7 +56,7 @@ interface Store {
   signOut: () => Promise<void>;
   /** runs a bounty action on the server (claim, unclaim, deliver, review, cancel); false if it failed */
   act: (id: string, action: string, body?: unknown) => Promise<boolean>;
-   toggleWatch: (id: string) => void;
+  toggleWatch: (id: string) => void;
   /** posts a new bounty (locks escrow) or edits one of yours (re-balances escrow); the saved bounty, or null if it failed */
   saveBounty: (input: BountyInput, editId?: string | null) => Promise<Bounty | null>;
 }
@@ -124,8 +125,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const boardRows = useCallback(() => {
     const s = ref.current;
+        // members come ranked from the server (/api/members), with your own row marked you: true
     const rows: Member[] = s.members.map((m) => ({ ...m }));
-    if (s.wallet.connected)
+    if (s.wallet.connected && !rows.some((r) => r.you))
       rows.push({ id: 'you', name: s.wallet.name, handle: s.wallet.handle, project: 'community', earned: s.wallet.earned, integrity: s.wallet.integrity, tier: s.ambassador.status === 'approved' ? s.ambassador.tier : null, region: s.wallet.region, you: true });
     return rows.sort((a, b) => b.integrity - a.integrity || b.earned - a.earned);
   }, []);
@@ -157,20 +159,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (d.you.watching) s.watch.push(b.id);
   }), [update]);
 
-  const refreshMe = useCallback(async () => {
-    try {
-      const { member } = await api<{ member: MeDto | null }>('/me');
-      update((s) => { if (member) s.wallet = toWallet(member); else s.wallet.connected = false; });
-    } catch { /* the next refresh will catch up */ }
-  }, [update]);
-
   const refresh = useCallback(async () => {
     try {
-      const [me, list] = await Promise.all([
+      const [me, list, board] = await Promise.all([
         api<{ member: MeDto | null }>('/me'),
         api<{ items: BountyDto[] }>('/bounties?status=open,claimed,review,done,cancelled&limit=100'),
+        api<{ items: MemberDto[] }>('/members'),
       ]);
       update((s) => {
+        s.members = board.items.map((m) => ({ ...m, project: (m.project in P ? m.project : 'community') as ProjectId }));
         if (me.member) s.wallet = toWallet(me.member); else s.wallet.connected = false;
         // cancelled bounties only matter to the Builder who posted them
         s.bounties = list.items.map(toBounty).filter((b) => b.status !== 'cancelled' || b.mine);
@@ -187,190 +184,190 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const act = useCallback(async (id: string, action: string, body?: unknown) => {
     try {
       upsert(await api<BountyDto>(`/bounties/${id}/${action}`, { body: body ?? {} }));
-      void refreshMe();
+      void refresh(); // balances, Integrity and the board all move together
       return true;
     } catch (e) {
       fail(e);
       if ((e as ApiErr).status === 409) void refresh(); // someone else changed it: show the latest
       return false;
     }
-  }, [upsert, refreshMe, refresh, fail]);
+   }, [upsert, refresh, fail]);
 
-    const saveBounty = useCallback(async (input: BountyInput, editId?: string | null) => {
-    try {
-      const d = await api<BountyDto>(editId ? `/bounties/${editId}` : '/bounties', { method: editId ? 'PATCH' : 'POST', body: input });
-      upsert(d);
-      void refreshMe(); // balance changed: escrow locked or refunded
-      return toBounty(d);
-    } catch (e) {
-      fail(e);
-      if ((e as ApiErr).status === 409) void refresh();
-      return null;
-    }
-  }, [upsert, refreshMe, refresh, fail]);
+const saveBounty = useCallback(async (input: BountyInput, editId?: string | null) => {
+  try {
+    const d = await api<BountyDto>(editId ? `/bounties/${editId}` : '/bounties', { method: editId ? 'PATCH' : 'POST', body: input });
+    upsert(d);
+    void refresh(); // balance changed: escrow locked or refunded
+    return toBounty(d);
+  } catch (e) {
+    fail(e);
+    if ((e as ApiErr).status === 409) void refresh();
+    return null;
+  }
+}, [upsert, refresh, fail]);
 
-  const signIn = useCallback(async (walletAddress: string) => {
-    try {
-      await api<MeDto>('/session', { body: { walletAddress } });
-      await refresh();
-      const w = ref.current.wallet;
-      sfx('connect');
-      toast({ msg: <>Wallet connected · Integrity <b>{w.integrity}</b> · {fmt(w.balance)} Toro$</>, type: 'success', icon: <WalletIcon s={16} /> });
-      return true;
-    } catch (e) {
-      fail(e);
-      return false;
-    }
-  }, [refresh, toast, fail]);
-
-  const signOut = useCallback(async () => {
-    try { await api('/session', { method: 'DELETE' }); } catch { /* signing out locally is enough */ }
+const signIn = useCallback(async (walletAddress: string) => {
+  try {
+    await api<MeDto>('/session', { body: { walletAddress } });
     await refresh();
-    toast({ msg: 'Wallet disconnected — your history stays safe.', type: 'info', icon: <WalletIcon s={14} /> });
-  }, [refresh, toast]);
-
-  // first load, then keep the board fresh (other members claim and approve too)
-  useEffect(() => {
-    const t0 = setTimeout(() => { void refresh(); }, 0);
-    const iv = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 20000);
-    const onFocus = () => { void refresh(); };
-    window.addEventListener('focus', onFocus);
-    return () => { clearTimeout(t0); clearInterval(iv); window.removeEventListener('focus', onFocus); };
-  }, [refresh]);
-
-  const connectModal = useCallback((after?: () => void) => {
-    afterConnect.current = after || null;
-    setModal({
-      title: 'Sign in with ToroNet Wallet',
-      sub: 'One identity across the whole ecosystem — your Toro$, your Integrity, your history.',
-      kind: 'connect', // the modal renders the wallet field for this kind
-      okLabel: 'Approve connection',
-      onCancel: () => { afterConnect.current = null; },
-      onOk: (box) => {
-        const addr = (box.querySelector('#cwAddr') as HTMLInputElement | null)?.value.trim() || '';
-        const fn = afterConnect.current;
-        afterConnect.current = null;
-        void signIn(addr).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
-      },
-    });
-  }, [signIn]);
-
-  const requireWallet = useCallback((fn: () => void) => {
-    if (ref.current.wallet.connected) { fn(); return true; }
-    connectModal(fn);
+    const w = ref.current.wallet;
+    sfx('connect');
+    toast({ msg: <>Wallet connected · Integrity <b>{w.integrity}</b> · {fmt(w.balance)} Toro$</>, type: 'success', icon: <WalletIcon s={16} /> });
+    return true;
+  } catch (e) {
+    fail(e);
     return false;
-  }, [connectModal]);
+  }
+}, [refresh, toast, fail]);
 
-  const doClaim = useCallback((id: string) => {
-    const b0 = ref.current.bounties.find((x) => x.id === id);
-    if (!b0 || b0.status !== 'open') return;
-    requireWallet(async () => {
-      const s = ref.current;
-      const b = s.bounties.find((x) => x.id === id);
-      if (!b || b.status !== 'open') return;
-      if (b.minInt > s.wallet.integrity) {
-        sfx('err');
-        toast({ msg: <>Needs Integrity <b>{b.minInt}+</b> — you&apos;re at {s.wallet.integrity}. <a href="/opportunities?tab=academy" style={{ color: 'var(--cyan)', fontWeight: 800 }}>Raise it →</a></>, type: 'info', icon: <Lock s={14} /> });
-        setDrawer({ type: 'bounty', id });
-        return;
-      }
-      if (!(await act(id, 'claim'))) return;
-      sfx('tick');
-      toast({ msg: <>Claimed <b>{b.title.slice(0, 36)}…</b> — deliver to earn {fmt(b.reward)} Toro$</>, type: 'success', icon: <Check s={15} />, action: { label: 'Deliver', fn: () => setDrawer({ type: 'bounty', id }) } });
+const signOut = useCallback(async () => {
+  try { await api('/session', { method: 'DELETE' }); } catch { /* signing out locally is enough */ }
+  await refresh();
+  toast({ msg: 'Wallet disconnected — your history stays safe.', type: 'info', icon: <WalletIcon s={14} /> });
+}, [refresh, toast]);
+
+// first load, then keep the board fresh (other members claim and approve too)
+useEffect(() => {
+  const t0 = setTimeout(() => { void refresh(); }, 0);
+  const iv = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 20000);
+  const onFocus = () => { void refresh(); };
+  window.addEventListener('focus', onFocus);
+  return () => { clearTimeout(t0); clearInterval(iv); window.removeEventListener('focus', onFocus); };
+}, [refresh]);
+
+const connectModal = useCallback((after?: () => void) => {
+  afterConnect.current = after || null;
+  setModal({
+    title: 'Sign in with ToroNet Wallet',
+    sub: 'One identity across the whole ecosystem — your Toro$, your Integrity, your history.',
+    kind: 'connect', // the modal renders the wallet field for this kind
+    okLabel: 'Approve connection',
+    onCancel: () => { afterConnect.current = null; },
+    onOk: (box) => {
+      const addr = (box.querySelector('#cwAddr') as HTMLInputElement | null)?.value.trim() || '';
+      const fn = afterConnect.current;
+      afterConnect.current = null;
+      void signIn(addr).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
+    },
+  });
+}, [signIn]);
+
+const requireWallet = useCallback((fn: () => void) => {
+  if (ref.current.wallet.connected) { fn(); return true; }
+  connectModal(fn);
+  return false;
+}, [connectModal]);
+
+const doClaim = useCallback((id: string) => {
+  const b0 = ref.current.bounties.find((x) => x.id === id);
+  if (!b0 || b0.status !== 'open') return;
+  requireWallet(async () => {
+    const s = ref.current;
+    const b = s.bounties.find((x) => x.id === id);
+    if (!b || b.status !== 'open') return;
+    if (b.minInt > s.wallet.integrity) {
+      sfx('err');
+      toast({ msg: <>Needs Integrity <b>{b.minInt}+</b> — you&apos;re at {s.wallet.integrity}. <a href="/opportunities?tab=academy" style={{ color: 'var(--cyan)', fontWeight: 800 }}>Raise it →</a></>, type: 'info', icon: <Lock s={14} /> });
       setDrawer({ type: 'bounty', id });
-    });
-  }, [requireWallet, toast, act]);
-
-  const cancelBounty = useCallback(async (id: string) => {
-    const b = ref.current.bounties.find((x) => x.id === id);
-    if (!b || !b.mine || b.status !== 'open') return;
-    if (!(await act(id, 'cancel'))) return;
+      return;
+    }
+    if (!(await act(id, 'claim'))) return;
     sfx('tick');
-    setDrawer((d) => (d && d.type === 'bounty' && d.id === id ? null : d));
-    toast({ msg: <>Bounty cancelled · <b>{fmt(b.reward)} Toro$</b> refunded from escrow</>, type: 'danger', icon: <Trash s={15} />, dur: 6500 });
-  }, [toast, act]);
+    toast({ msg: <>Claimed <b>{b.title.slice(0, 36)}…</b> — deliver to earn {fmt(b.reward)} Toro$</>, type: 'success', icon: <Check s={15} />, action: { label: 'Deliver', fn: () => setDrawer({ type: 'bounty', id }) } });
+    setDrawer({ type: 'bounty', id });
+  });
+}, [requireWallet, toast, act]);
 
-  const toggleWatch = useCallback((id: string) => {
-    requireWallet(() => {
-      const on = !ref.current.watch.includes(id);
-      const flip = (want: boolean) => update((s) => { s.watch = s.watch.filter((x) => x !== id); if (want) s.watch.push(id); });
-      flip(on); // instant, then confirm with the server
-      api(`/bounties/${id}/watch`, { method: on ? 'POST' : 'DELETE', body: on ? {} : undefined }).catch((e) => { flip(!on); fail(e); });
+const cancelBounty = useCallback(async (id: string) => {
+  const b = ref.current.bounties.find((x) => x.id === id);
+  if (!b || !b.mine || b.status !== 'open') return;
+  if (!(await act(id, 'cancel'))) return;
+  sfx('tick');
+  setDrawer((d) => (d && d.type === 'bounty' && d.id === id ? null : d));
+  toast({ msg: <>Bounty cancelled · <b>{fmt(b.reward)} Toro$</b> refunded from escrow</>, type: 'danger', icon: <Trash s={15} />, dur: 6500 });
+}, [toast, act]);
+
+const toggleWatch = useCallback((id: string) => {
+  requireWallet(() => {
+    const on = !ref.current.watch.includes(id);
+    const flip = (want: boolean) => update((s) => { s.watch = s.watch.filter((x) => x !== id); if (want) s.watch.push(id); });
+    flip(on); // instant, then confirm with the server
+    api(`/bounties/${id}/watch`, { method: on ? 'POST' : 'DELETE', body: on ? {} : undefined }).catch((e) => { flip(!on); fail(e); });
+  });
+}, [requireWallet, update, fail]);
+
+/* ---------- async engine: simulated reviews, claims and approvals ---------- */
+useEffect(() => {
+  const iv = setInterval(() => {
+    const t = now();
+    const s = ref.current;
+    const credits: [number, number, ReactNode][] = [];
+    const toastsOut: ToastInput[] = [];
+    let sound: null | 'tick' | 'chord' = null;
+    let doBurst = false;
+    let changed = false;
+    const next = clone(s);
+
+    // bounties are real now: claims, deliveries and approvals come from the API
+
+    const inc = next.apps.incubator;
+    if (inc.status === 'pending' && inc.dueAt && t >= inc.dueAt) {
+      inc.status = 'accepted'; inc.dueAt = null; changed = true; sound = 'chord';
+      toastsOut.push({ msg: <>🎉 <b>{inc.name}</b> accepted into Incubator Cohort 2! Submit your Prototype milestone.</>, type: 'success', icon: <Rocket s={16} />, dur: 7000 });
+    }
+    inc.milestones.forEach((m, i) => {
+      if (m.state === 'pending' && m.dueAt && t >= m.dueAt) { m.state = 'paid'; m.dueAt = null; changed = true; credits.push([m.amount, 4, `Incubator milestone ${i + 1} verified`]); }
     });
-  }, [requireWallet, update, fail]);
 
-  /* ---------- async engine: simulated reviews, claims and approvals ---------- */
-  useEffect(() => {
-    const iv = setInterval(() => {
-      const t = now();
-      const s = ref.current;
-      const credits: [number, number, ReactNode][] = [];
-      const toastsOut: ToastInput[] = [];
-      let sound: null | 'tick' | 'chord' = null;
-      let doBurst = false;
-      let changed = false;
-      const next = clone(s);
-
-      // bounties are real now: claims, deliveries and approvals come from the API
-
-      const inc = next.apps.incubator;
-      if (inc.status === 'pending' && inc.dueAt && t >= inc.dueAt) {
-        inc.status = 'accepted'; inc.dueAt = null; changed = true; sound = 'chord';
-        toastsOut.push({ msg: <>🎉 <b>{inc.name}</b> accepted into Incubator Cohort 2! Submit your Prototype milestone.</>, type: 'success', icon: <Rocket s={16} />, dur: 7000 });
+    const amb = next.ambassador;
+    if (amb.status === 'pending' && amb.dueAt && t >= amb.dueAt) {
+      amb.status = 'approved'; amb.tier = 'champion'; amb.dueAt = null; changed = true; sound = 'chord'; doBurst = true;
+      toastsOut.push({ msg: <>🐂 You are now a <b>Champion</b> — the first Ambassador tier. Your dashboard is live.</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
+    }
+    amb.activities.forEach((a) => {
+      if (a.status === 'pending' && a.dueAt && t >= a.dueAt) {
+        a.status = 'verified'; a.dueAt = null; amb.verified++; amb.earned += a.reward;
+        if (a.type !== 'meetup') amb.onboarded += a.count;
+        changed = true;
+        credits.push([a.reward, 2, `${a.count}× ${a.type === 'meetup' ? 'attendees' : a.type === 'merchant' ? 'merchants' : 'Aspirers'} verified`]);
       }
-      inc.milestones.forEach((m, i) => {
-        if (m.state === 'pending' && m.dueAt && t >= m.dueAt) { m.state = 'paid'; m.dueAt = null; changed = true; credits.push([m.amount, 4, `Incubator milestone ${i + 1} verified`]); }
-      });
-
-      const amb = next.ambassador;
-      if (amb.status === 'pending' && amb.dueAt && t >= amb.dueAt) {
-        amb.status = 'approved'; amb.tier = 'champion'; amb.dueAt = null; changed = true; sound = 'chord'; doBurst = true;
-        toastsOut.push({ msg: <>🐂 You are now a <b>Champion</b> — the first Ambassador tier. Your dashboard is live.</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
+    });
+    if (amb.status === 'approved') {
+      const nt = amb.verified >= 25 && next.wallet.integrity >= 80 ? 'regional' : amb.verified >= 10 && next.wallet.integrity >= 65 ? 'lead' : amb.tier;
+      if (nt && nt !== amb.tier) {
+        amb.tier = nt; changed = true; sound = 'chord'; doBurst = true;
+        toastsOut.push({ msg: <>Promoted to <b>{TIERS[nt].name}</b> 🎉</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
       }
-      amb.activities.forEach((a) => {
-        if (a.status === 'pending' && a.dueAt && t >= a.dueAt) {
-          a.status = 'verified'; a.dueAt = null; amb.verified++; amb.earned += a.reward;
-          if (a.type !== 'meetup') amb.onboarded += a.count;
-          changed = true;
-          credits.push([a.reward, 2, `${a.count}× ${a.type === 'meetup' ? 'attendees' : a.type === 'merchant' ? 'merchants' : 'Aspirers'} verified`]);
-        }
-      });
-      if (amb.status === 'approved') {
-        const nt = amb.verified >= 25 && next.wallet.integrity >= 80 ? 'regional' : amb.verified >= 10 && next.wallet.integrity >= 65 ? 'lead' : amb.tier;
-        if (nt && nt !== amb.tier) {
-          amb.tier = nt; changed = true; sound = 'chord'; doBurst = true;
-          toastsOut.push({ msg: <>Promoted to <b>{TIERS[nt].name}</b> 🎉</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
-        }
-      }
+    }
 
-      if (changed) { ref.current = next; setS(next); }
-      if (sound) sfx(sound);
-      if (doBurst) burst();
-      toastsOut.forEach(toast);
-      credits.forEach(([a, ig, l]) => credit(a, ig, l));
-      // live countdowns
-      document.querySelectorAll<HTMLElement>('[data-due]').forEach((el) => { const d = +el.dataset.due! - t; el.textContent = d > 0 ? Math.ceil(d / 1000) + 's' : '…'; });
-    }, 500);
-    return () => clearInterval(iv);
-  }, [credit, toast]);
+    if (changed) { ref.current = next; setS(next); }
+    if (sound) sfx(sound);
+    if (doBurst) burst();
+    toastsOut.forEach(toast);
+    credits.forEach(([a, ig, l]) => credit(a, ig, l));
+    // live countdowns
+    document.querySelectorAll<HTMLElement>('[data-due]').forEach((el) => { const d = +el.dataset.due! - t; el.textContent = d > 0 ? Math.ceil(d / 1000) + 's' : '…'; });
+  }, 500);
+  return () => clearInterval(iv);
+}, [credit, toast]);
 
-  /* first-visit welcome */
-  useEffect(() => {
-    if (!ref.current.fresh || welcomed) return;
-    welcomed = true;
-    update((s) => { s.fresh = false; });
-    setTimeout(() => toast({
-      msg: <>Karibu to the tribe 🐂 Connect your ToroNet Wallet to start earning — Integrity <b>{ref.current.wallet.integrity}</b> is waiting.</>,
-      type: 'info', icon: <Spark s={14} />, dur: 7000, action: { label: 'Connect', fn: () => connectModal() },
-    }), 900);
-  }, [update, toast, connectModal]);
+/* first-visit welcome */
+useEffect(() => {
+  if (!ref.current.fresh || welcomed) return;
+  welcomed = true;
+  update((s) => { s.fresh = false; });
+  setTimeout(() => toast({
+    msg: <>Karibu to the tribe 🐂 Connect your ToroNet Wallet to start earning — Integrity <b>{ref.current.wallet.integrity}</b> is waiting.</>,
+    type: 'info', icon: <Spark s={14} />, dur: 7000, action: { label: 'Connect', fn: () => connectModal() },
+  }), 900);
+}, [update, toast, connectModal]);
 
-  const value = useMemo<Store>(() => ({
-    S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal,
-    connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
-    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty,
-  }), [S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal, connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
-    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty]);
+const value = useMemo<Store>(() => ({
+  S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal,
+  connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
+  ready, refresh, signIn, signOut, act, toggleWatch, saveBounty,
+}), [S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal, connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
+  ready, refresh, signIn, signOut, act, toggleWatch, saveBounty]);
 
-  return <Ctx value={value}>{children}</Ctx>;
+return <Ctx value={value}>{children}</Ctx>;
 }

@@ -29,7 +29,7 @@ function Row({ m, rank }: { m: Member; rank: number }) {
 }
 
 export default function IntegrityPage() {
-  const { S, boardRows, myRank, openDrawer } = useStore();
+  const { S, boardRows, myRank, openDrawer, ready } = useStore();
   const [f, setF] = useState(remembered);
   const set = (patch: Partial<typeof f>) => setF((x) => (remembered = { ...x, ...patch }));
   const w = S.wallet;
@@ -53,7 +53,7 @@ export default function IntegrityPage() {
   return (
     <div className="wrap">
       <div className="page-head">
-        <div className="kicker" style={cssVars({ '--acc': 'var(--mint)' })}>Integrity Board</div>\\\\\\\\\\\\\\\\\\
+        <div className="kicker" style={cssVars({ '--acc': 'var(--mint)' })}>Integrity Board</div>
         <h1>Integrity is earned, <span className="grad-grow">not bought.</span></h1>
         <p className="sub">These are the Aspirers and Ambassadors closing the gap, one task at a time.</p>
       </div>
@@ -89,7 +89,7 @@ export default function IntegrityPage() {
             <div style={{ marginBottom: 8 }}><PTag project={m.project} /></div>
             <div className="sc">{m.integrity}</div>
             <div className="er">{fmt(m.earned)} Toro$ earned</div>
-           <div style={{ marginTop: 8 }}><TierBadge tier={PODIUM_TIER[i]} /></div>
+            <div style={{ marginTop: 8 }}><TierBadge tier={PODIUM_TIER[i]} /></div>
           </div>
         ))}
       </div>
@@ -109,7 +109,9 @@ export default function IntegrityPage() {
       </div>
 
       <div className="card lb-table rv" style={cssVars({ '--d': 2 })}>
-        {shown.length ? (<>
+        {!ready ? (
+          <div className="empty" style={{ border: 'none' }}><div className="big">⏳</div>Loading the board…</div>
+        ) : shown.length ? (<>
           {shown.map((m) => <Row key={m.id} m={m} rank={rows.indexOf(m) + 1} />)}
           {youOut && (<>
             <div className="dim" style={{ textAlign: 'center', padding: 8, fontSize: 11 }}>· · ·</div>

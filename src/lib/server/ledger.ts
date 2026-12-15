@@ -12,7 +12,7 @@ export type Tx = Prisma.TransactionClient;
 type DecimalValue = Prisma.Decimal | number | string;
 export const D = (n: DecimalValue) => new Prisma.Decimal(n);
 
-const EARNING_TYPES: LedgerType[] = ['BOUNTY_PAYOUT', 'COURSE_REWARD', 'MILESTONE_GRANT', 'AMBASSADOR_REWARD', 'HACKATHON_PRIZE'];
+export const EARNING_TYPES: LedgerType[] = ['BOUNTY_PAYOUT', 'COURSE_REWARD', 'MILESTONE_GRANT', 'AMBASSADOR_REWARD', 'HACKATHON_PRIZE'];
 
 /** Row-locks the user until the transaction ends. */
 export async function lockUser(tx: Tx, userId: string) {

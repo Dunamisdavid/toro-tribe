@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { DEMO_WALLET } from '@/lib/api';
+import { DEMO_AUTH, DEMO_WALLET, hasBrowserWallet, type SignInMethod } from '@/lib/api';
 import { P, TIERS } from '@/lib/data';
 import { sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
@@ -62,8 +62,9 @@ function DrawerPanel() {
 }
 
 function WalletDrawer() {
-  const { S, closeDrawer, connectModal, toast, myRank, openDrawer, signOut } = useStore();
+  const { S, closeDrawer, connectModal, toast, myRank, openDrawer, signOut, amb: ambData, loadAmb } = useStore();
   const w = S.wallet;
+  useEffect(() => { if (w.connected) void loadAmb(); }, [w.connected, loadAmb]); // Ambassador status for this card
   if (!w.connected)
     return (<>
       <div className="dw-head"><div className="band" /><div className="dw-title">ToroNet Wallet</div><button className="ibtn dw-close" onClick={closeDrawer}><X s={15} /></button></div>
@@ -71,7 +72,7 @@ function WalletDrawer() {
         <button className="btn btn-gold" style={{ marginTop: 16, width: '100%' }} onClick={() => connectModal()}><WalletIcon s={14} /> Sign in with ToroNet Wallet</button></div>
     </>);
   const claims = S.bounties.filter((b) => b.claimer === 'you' && b.status !== 'cancelled').slice().reverse();
-  const amb = S.ambassador;
+  const amb = ambData ?? { status: 'none', tier: null, verified: 0, earned: 0, onboarded: 0 };
   const copy = () => {
     if (navigator.clipboard) navigator.clipboard.writeText(w.address).then(() => toast({ msg: 'Address copied', type: 'success', dur: 2200 })).catch(() => toast({ msg: w.address, type: 'info' }));
     else toast({ msg: w.address, type: 'info' });
@@ -267,14 +268,7 @@ function ModalPanel() {
         {modal && (<>
           <h3>{modal.title}</h3>
           {modal.sub && <p className="msub">{modal.sub}</p>}
-          {modal.kind === 'connect' && (<>
-            <div className="field">
-              <label htmlFor="cwAddr">Wallet address</label>
-              <input className="input mono" id="cwAddr" defaultValue={DEMO_WALLET} spellCheck={false} autoComplete="off" />
-              <p className="dim" style={{ fontSize: 11, marginTop: 6 }}><Coin s={11} /> Demo sign-in while ToroNet Wallet sign-in is being connected. Use another member&apos;s address to test as them.</p>
-            </div>
-            <ul className="perms"><li><Check s={12} /> View your profile &amp; Integrity Score</li><li><Check s={12} /> Sign Toro$ transfers &amp; escrow locks</li><li><Check s={12} /> Verify bounties and ambassador activity</li></ul>
-          </>)}
+          {modal.kind === 'connect' && <ConnectChoices />}
           {modal.body}
           <div className="modal-btns">
             <button className="btn btn-ghost btn-sm" onClick={cancel}>Cancel</button>
@@ -282,6 +276,40 @@ function ModalPanel() {
           </div>
         </>)}
       </div>
+    </div>
+  );
+}
+
+
+/* ================= SIGN-IN CHOICES (inside the connect modal) ================= */
+function ConnectChoices() {
+  const [method, setMethod] = useState<SignInMethod>(() => (hasBrowserWallet() ? 'browser' : 'password'));
+  const tabs: [SignInMethod, string][] = [['browser', 'Browser wallet'], ['password', 'ToroNet wallet'], ...(DEMO_AUTH ? [['demo', 'Demo'] as [SignInMethod, string]] : [])];
+  return (
+    <div data-method={method}>
+      <div className="quickchips" role="tablist" style={{ marginBottom: 14 }}>
+        {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={method === k} className={`chip ${method === k ? 'on' : ''}`} onClick={() => setMethod(k)}>{l}</button>)}
+      </div>
+      {method === 'browser' && (
+        <p className="mut" style={{ fontSize: 13, marginBottom: 12 }}>
+          {hasBrowserWallet()
+            ? <>Your wallet will ask you to <b>sign a message</b>. It proves you own the wallet — it costs nothing and sends no transaction.</>
+            : <>No browser wallet found on this device. Install MetaMask, open this page inside your wallet app, or use <b>ToroNet wallet</b>.</>}
+        </p>
+      )}
+      {method === 'password' && (<>
+        <div className="field"><label htmlFor="cwAddr">ToroNet wallet address</label>
+          <input className="input mono" id="cwAddr" placeholder="0x…" spellCheck={false} autoComplete="username" /></div>
+        <div className="field"><label htmlFor="cwPwd">Wallet password</label>
+          <input className="input" id="cwPwd" type="password" autoComplete="current-password" />
+          <p className="dim" style={{ fontSize: 11, marginTop: 6 }}><Shield s={11} /> Checked by the ToroNet network. Toro Tribe never stores your password.</p></div>
+      </>)}
+      {method === 'demo' && (
+        <div className="field"><label htmlFor="cwAddr">Sign in as (demo)</label>
+          <input className="input mono" id="cwAddr" defaultValue={DEMO_WALLET} spellCheck={false} autoComplete="off" />
+          <p className="dim" style={{ fontSize: 11, marginTop: 6 }}><Coin s={11} /> Local testing only — any seeded member&apos;s address.</p></div>
+      )}
+      <ul className="perms"><li><Check s={12} /> View your profile &amp; Integrity Score</li><li><Check s={12} /> Claim, deliver and post bounties</li><li><Check s={12} /> Your history follows your wallet</li></ul>
     </div>
   );
 }

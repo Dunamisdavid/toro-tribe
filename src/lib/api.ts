@@ -9,7 +9,8 @@ import type { Bounty, ProjectId, Wallet } from './types';
 
 export type MeDto = Awaited<ReturnType<typeof getMe>>;
 
-/** Wallet used by "Connect Wallet" until ToroNet sign-in arrives (phase 3). It's the seeded demo member. */
+/** Demo sign-in ("sign in as any wallet") shows only when NEXT_PUBLIC_DEMO_AUTH=true — local testing. */
+export const DEMO_AUTH = process.env.NEXT_PUBLIC_DEMO_AUTH === 'true';
 export const DEMO_WALLET = process.env.NEXT_PUBLIC_DEMO_WALLET || '0x0000000000000000000000000000000000000001';
 
 export class ApiErr extends Error {
@@ -69,3 +70,40 @@ export const toWallet = (m: MeDto): Wallet => ({
   integrity: m.integrity,
   verified: m.walletVerified,
 });
+
+
+/* ---------- wallet sign-in ---------- */
+
+type Eip1193 = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
+const injected = () => (typeof window !== 'undefined' ? (window as unknown as { ethereum?: Eip1193 }).ethereum : undefined);
+export const hasBrowserWallet = () => !!injected();
+
+export type SignInMethod = 'browser' | 'password' | 'demo';
+
+/** Browser wallet (MetaMask-style): pick an account, sign a one-time message. Nothing is sent on-chain. */
+async function browserSignIn(): Promise<MeDto> {
+  const eth = injected();
+  if (!eth) throw new ApiErr('No browser wallet found. Install MetaMask (or open this page in your wallet app), or use your ToroNet address + password.', 0, 'no_wallet');
+  let address: string;
+  try {
+    const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
+    address = accounts[0];
+  } catch {
+    throw new ApiErr('Wallet connection was cancelled.', 0, 'cancelled');
+  }
+  if (!address) throw new ApiErr('Your wallet did not share an account.', 0, 'no_account');
+  const { message } = await api<{ message: string }>('/auth/nonce', { body: { address } });
+  let signature: string;
+  try {
+    signature = (await eth.request({ method: 'personal_sign', params: [message, address] })) as string;
+  } catch {
+    throw new ApiErr('Signature was cancelled — you stay signed out.', 0, 'cancelled');
+  }
+  return api<MeDto>('/auth/signature', { body: { address, signature } });
+}
+
+export function signInRequest(method: SignInMethod, data: { address?: string; password?: string }): Promise<MeDto> {
+  if (method === 'browser') return browserSignIn();
+  if (method === 'password') return api<MeDto>('/auth/password', { body: { address: data.address, password: data.password } });
+  return api<MeDto>('/session', { body: { walletAddress: data.address } });
+}

@@ -14,13 +14,11 @@ const ChevL = ({ s = 13 }: { s?: number }) => (
 
 export default function ArticlePage() {
   const { id } = useParams<{ id: string }>();
-  const { S, update } = useStore();
+  const { markRead } = useStore();
   const n = NEWS.find((x) => x.id === id);
 
-  // mark as read
-  useEffect(() => {
-    if (n && !S.newsRead[n.id]) update((s) => { s.newsRead[n.id] = true; });
-  }, [n, S.newsRead, update]);
+  // mark as read (saved to your account when you're signed in)
+  useEffect(() => { if (n) markRead(n.id); }, [n, markRead]);
 
   if (!n)
     return (

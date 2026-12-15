@@ -12,7 +12,8 @@ import type { ProjectId } from '@/lib/types';
 let remembered: ProjectId | 'all' = 'all';
 
 export default function NewsPage() {
-  const { S, update, toast } = useStore();
+  const { S, toast, subscribe: join } = useStore();
+  const [busy, setBusy] = useState(false);
   const [proj, setProjState] = useState(remembered);
   const setProj = (p: ProjectId | 'all') => setProjState(() => (remembered = p));
 
@@ -20,11 +21,17 @@ export default function NewsPage() {
   const [feat, ...rest] = list;
 
   const subscribe = (e: FormEvent) => {
-    e.preventDefault();
-    update((s) => { s.subscribed = true; });
+  e.preventDefault();
+  const email = (e.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>('#newsEmail')!.value.trim();
+  if (busy) return;
+  setBusy(true);
+  void join(email).then((ok) => {
+    setBusy(false);
+    if (!ok) return;
     sfx('connect');
     toast({ msg: 'Subscribed to The Weekly Aspiration 💌', type: 'success' });
-  };
+  });
+};
 
   return (
     <div className="wrap">
@@ -77,7 +84,7 @@ export default function NewsPage() {
         {S.subscribed ? <span className="status st-done">Subscribed ✓</span> : (
           <form onSubmit={subscribe}>
             <input className="input" type="email" id="newsEmail" required placeholder="you@aspiration.africa" aria-label="Email" />
-            <button className="btn btn-gold" type="submit">Subscribe</button>
+            <button className="btn btn-gold" type="submit" disabled={busy}>{busy ? 'Subscribing…' : 'Subscribe'}</button>
           </form>
         )}
       </div>

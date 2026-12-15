@@ -1,12 +1,12 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { Arrow, Flag } from '@/components/icons';
 import { cssVars } from '@/components/ui';
 import { ambassadorDraft, resetAmbassadorDraft } from '@/lib/ambassadorDraft';
 import { sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
-import { now } from '@/lib/utils';
 
 /*
   Ambassador application · step 2.
@@ -14,20 +14,26 @@ import { now } from '@/lib/utils';
   For now it shows the step 1 answers and submits the application.
 */
 export default function AmbassadorApplyPage() {
-  const { S, update, toast, requireWallet } = useStore();
+  const { toast, requireWallet, amb, loadAmb, ambAct } = useStore();
+  useEffect(() => { void loadAmb(); }, [loadAmb]);
   const router = useRouter();
+  const [busy, setBusy] = useState(false);
   const d = ambassadorDraft;
   const hasStep1 = !!d.city && !!d.why;
 
-  const submit = () => requireWallet(() => {
-    update((s) => { Object.assign(s.ambassador, { status: 'pending', dueAt: now() + 8000, region: d.region, city: d.city, why: d.why }); });
+  const submit = () => requireWallet(async () => {
+    if (busy) return;
+    setBusy(true);
+    const res = await ambAct('apply', { region: d.region, city: d.city, why: d.why });
+    setBusy(false);
+    if (!res) return; // the reason is already shown as a toast
     resetAmbassadorDraft();
     sfx('tick');
     toast({ msg: 'Application submitted — the circle is reviewing', type: 'info', icon: <Flag s={15} /> });
     router.push('/ambassadors');
   });
 
-  if (S.ambassador.status !== 'none')
+  if (amb && (amb.status === 'pending' || amb.status === 'approved'))
     return (
       <div className="wrap page-head">
         <h1>You&apos;ve already applied.</h1>
@@ -60,7 +66,7 @@ export default function AmbassadorApplyPage() {
 
           <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
             <Link className="btn btn-ghost" href="/ambassadors">Back</Link>
-            <button className="btn btn-gold" onClick={submit}><Flag s={13} /> Submit application</button>
+            <button className="btn btn-gold" onClick={submit} disabled={busy}><Flag s={13} /> {busy ? 'Submitting…' : 'Submit application'}</button>
           </div>
         </div>
       )}

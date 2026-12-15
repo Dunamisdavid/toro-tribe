@@ -8,11 +8,12 @@ import { REGIONS, TIERS } from '@/lib/data';
 import { sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
 import { ambassadorDraft } from '@/lib/ambassadorDraft';
-import type { AmbassadorActivity, TierId } from '@/lib/types';
-import { clamp, clone, fmt, now, uid } from '@/lib/utils';
+import type { AmbDto } from '@/lib/server/ambassadors';
+import type { TierId } from '@/lib/types';
+import { clamp, fmt } from '@/lib/utils';
 import next from 'next/dist/server/next';
 
-type ActType = AmbassadorActivity['type'];
+type ActType = 'meetup' | 'merchant' | 'recruit';
 const RATE: Record<ActType, number> = { meetup: 15, merchant: 10, recruit: 20 };
 const UNIT: Record<ActType, string> = { meetup: 'attendees', merchant: 'vendors', recruit: 'recruits' };
 const LEDGER_LABEL: Record<ActType, string> = { meetup: 'meetup attendees', merchant: 'merchants onboarded', recruit: 'Aspirers recruited' };
@@ -91,8 +92,8 @@ function download(name: string, text: string, mime: string) {
 let actDraft: { type: ActType; count: number; city: string; note: string } = { type: 'meetup', count: 5, city: '', note: '' };
 
 export default function AmbassadorsPage() {
-  const { S } = useStore();
-  const a = S.ambassador;
+  const { amb, loadAmb, ready } = useStore();
+  useEffect(() => { void loadAmb(); }, [loadAmb]);
   return (
     <div className="wrap">
       <div className="page-head">
@@ -107,14 +108,16 @@ export default function AmbassadorsPage() {
           </div>
         ))}
       </div>
-      {a.status === 'approved' ? <Dashboard /> : a.status === 'pending' ? <Pending /> : <Apply />}
+      {amb?.admin && <AdminReview admin={amb.admin} />}
+      {!amb || !ready ? <div className="empty"><div className="big">⏳</div><div>Loading…</div></div>
+        : amb.status === 'approved' ? <Dashboard /> : amb.status === 'pending' ? <Pending /> : <Apply rejected={amb.status === 'rejected'} />}
       <div style={{ height: 30 }} />
     </div>
   );
 }
 
 /* ================= APPLY ================= */
-function Apply() {
+function Apply({ rejected }: { rejected: boolean }) {
   const { S, toast, requireWallet, openDrawer } = useStore();
   const router = useRouter();
   const w = S.wallet;
@@ -128,6 +131,7 @@ function Apply() {
     e.preventDefault();
     if (!city.trim() || why.trim().length < 20) { sfx('err'); toast({ msg: 'Tell us your city and what you are already building (20+ characters).', type: 'info' }); return; }
     requireWallet(() => {
+      // the server checks this too; this just saves a step
       if (S.wallet.integrity < 40) {
         sfx('err');
         toast({ msg: <>Ambassadors start at Integrity <b>40+</b> — you&apos;re at {S.wallet.integrity}. Courses and bounties raise it fast.</>, type: 'info', icon: <Shield s={14} /> });
@@ -143,6 +147,7 @@ function Apply() {
     <div className="learn-grid">
       <div className="card panel rv">
         <h3><Flag s={16} /> Apply · start as a Champion</h3>
+        {rejected && <div className="enote" style={{ marginBottom: 14 }}>Your last application wasn&apos;t accepted. Keep building your Integrity and apply again.</div>}
         {!w.connected && (
           <div className="wallet-banner" style={{ marginBottom: 14 }}>
             <div className="t"><b>Connect your wallet first.</b><p>Your Integrity Score is your application.</p></div>
@@ -178,12 +183,12 @@ function Apply() {
 
 /* ================= PENDING ================= */
 function Pending() {
-  const { S } = useStore();
-  const a = S.ambassador;
+  const { amb } = useStore();
+  const a = amb!;
   return (
     <div className="card panel rv" style={{ maxWidth: 620 }}>
       <h3><Flag s={16} /> Application in review</h3>
-      <div className="reviewing"><Clock s={15} /> The community circle is reviewing <b>&nbsp;{a.city || a.region}&nbsp;</b> · <span className="mono" data-due={a.dueAt ?? ''} /><span className="dots"><i /><i /><i /></span></div>
+      <div className="reviewing"><Clock s={15} /> The community circle is reviewing <b>&nbsp;{a.city || a.region}</b><span className="dots"><i /><i /><i /></span></div>
       <p className="mut" style={{ fontSize: 13, marginTop: 12 }}>“{a.why}”</p>
       <p className="dim" style={{ fontSize: 12, marginTop: 8 }}>We look for community leaders who are already actively building the Aspirations Economy.</p>
     </div>
@@ -192,35 +197,35 @@ function Pending() {
 
 /* ================= DASHBOARD ================= */
 function Dashboard() {
-  const { S, update, toast, boardRows, opp, loadOpp } = useStore();
+  const { S, toast, boardRows, opp, loadOpp, amb, ambAct } = useStore();
   useEffect(() => { void loadOpp(); }, [loadOpp]); // the training check reads Academy progress
-  const a = S.ambassador, w = S.wallet;
+  const a = amb!, w = S.wallet;
   const [act, setActState] = useState(actDraft);
+  const [busy, setBusy] = useState(false);
   const setAct = (patch: Partial<typeof act>) => setActState((x) => (actDraft = { ...x, ...patch }));
 
-  const acts = a.activities.slice().reverse();
+  const acts = a.activities; // newest first, from the server
   const nextTier = a.tier === 'champion' ? { name: 'Country Lead', need: 10, ig: 65 } : a.tier === 'lead' ? { name: 'Regional Ambassador', need: 25, ig: 80 } : null;
-  const c3 = S.courses.c3;
-  const trained = !!c3 && c3.done >= 6;
+  const trained = !!opp?.courses.find((x) => x.id === 'c3')?.completed;
   const completed = S.bounties.filter((b) => b.claimer === 'you' && b.status === 'done').length;
   const reward = act.count * RATE[act.type];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!act.city.trim() || act.note.trim().length < 8) { sfx('err'); toast({ msg: 'Add the city and a proof note (8+ characters) — verification needs evidence.', type: 'info' }); return; }
-    const entry: AmbassadorActivity = { id: uid(), type: act.type, count: act.count, city: act.city.trim(), note: act.note.trim(), status: 'pending', dueAt: now() + 6000, reward };
-    update((s) => { s.ambassador.activities.push(entry); });
-    setAct({ note: '' });
-    sfx('tick');
-    toast({ msg: `Activity submitted · ${fmt(reward)} Toro$ on verification`, type: 'info', icon: <Clock s={15} /> });
+    if (busy) return;
+    setBusy(true);
+    void ambAct('activity-submit', { type: act.type, count: act.count, city: act.city.trim(), note: act.note.trim() }).then((d) => {
+      setBusy(false);
+      if (!d) return;
+      setAct({ note: '' });
+      sfx('tick');
+      toast({ msg: `Activity submitted · ${fmt(reward)} Toro$ on verification`, type: 'info', icon: <Clock s={15} /> });
+    });
   };
 
   const cancelActivity = (id: string) => {
-    const x = a.activities.find((v) => v.id === id);
-    if (!x) return;
-    const snap = clone(x);
-    update((s) => { s.ambassador.activities = s.ambassador.activities.filter((v) => v.id !== id); });
-    toast({ msg: 'Activity cancelled', type: 'danger', action: { label: 'Undo', fn: () => update((s) => { s.ambassador.activities.push(snap); }) } });
+    void ambAct('activity-cancel', { activityId: id }).then((d) => { if (d) toast({ msg: 'Activity cancelled', type: 'danger' }); });
   };
 
   const getFile = (k: keyof typeof TOOLKIT) => {
@@ -241,7 +246,7 @@ function Dashboard() {
     <div className="dash-grid">
       <div>
         <div className="card panel rv">
-          <h3><Flag s={16} /> Submit activity <span className="dim" style={{ fontSize: 11, fontWeight: 600, marginLeft: 'auto' }}>verified in seconds · paid in Toro$</span></h3>
+          <h3><Flag s={16} /> Submit activity <span className="dim" style={{ fontSize: 11, fontWeight: 600, marginLeft: 'auto' }}>verified by the team · paid in Toro$</span></h3>
           <form onSubmit={submit} noValidate>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }} className="af-grid">
               <div className="field"><label htmlFor="aType">Activity type</label>
@@ -261,7 +266,7 @@ function Dashboard() {
             <div className="field"><label htmlFor="aCity">City</label><input className="input" id="aCity" placeholder="e.g. Lagos, NG" maxLength={40} value={act.city} onChange={(e) => setAct({ city: e.target.value })} /></div>
             <div className="field"><label htmlFor="aNote">Proof note</label><textarea className="input" id="aNote" rows={2} placeholder="Attendee wallet IDs, storefront photos link, consent confirmation…" value={act.note} onChange={(e) => setAct({ note: e.target.value })} /></div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <button className="btn btn-gold" type="submit"><Check s={13} /> Submit for verification</button>
+              <button className="btn btn-gold" type="submit" disabled={busy}><Check s={13} /> {busy ? 'Submitting…' : 'Submit for verification'}</button>
               <span className="tcoin" style={{ fontSize: 15 }}><Coin s={15} /> {fmt(reward)} Toro$ on verification</span>
             </div>
           </form>
@@ -274,9 +279,11 @@ function Dashboard() {
               <span className="ic">{x.type === 'meetup' ? <Users s={15} /> : x.type === 'merchant' ? <WalletIcon s={15} /> : <Spark s={15} />}</span>
               <div className="t">{x.count}× {LEDGER_LABEL[x.type]} · {x.city}<small>{x.note.slice(0, 60) || 'Proof submitted'}</small></div>
               {x.status === 'pending' ? (<>
-                <span className="status st-review">Verifying · <span className="mono" data-due={x.dueAt ?? ''} /></span>
+                <span className="status st-review">Verifying…</span>
                 <button className="ibtn" style={{ width: 28, height: 28 }} title="Cancel" onClick={() => cancelActivity(x.id)}><X s={12} /></button>
-              </>) : (<>
+              </>) : x.status === 'rejected' ? (
+                <span className="status st-cancelled">Not verified</span>
+              ) : (<>
                 <span className="tcoin"><Coin s={13} /> +{fmt(x.reward)}</span>
                 <span className="status st-done">Verified ✓</span>
               </>)}
@@ -320,4 +327,37 @@ function Dashboard() {
       </div>
     </div>
   </>);
+}
+
+/* ================= ADMIN REVIEW ================= */
+function AdminReview({ admin }: { admin: NonNullable<AmbDto['admin']> }) {
+  const { ambAct, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const run = (action: string, body: unknown, done: string) => {
+    if (busy) return;
+    setBusy(true);
+    void ambAct(action, body).then((d) => { setBusy(false); if (d) { sfx('tick'); toast({ msg: done, type: 'success' }); } });
+  };
+  return (
+    <div className="card panel rv" style={{ marginBottom: 18 }}>
+      <h3><Shield s={16} /> Admin review · Ambassadors</h3>
+      {!admin.applications.length && !admin.activities.length && <p className="dim" style={{ fontSize: 12.5 }}>Nothing waiting for review.</p>}
+      {admin.applications.map((p) => (
+        <div key={p.id} className="act-row">
+          <span className="ic" style={{ color: 'var(--mag)' }}><Flag s={15} /></span>
+          <div className="t">{p.member.name} · {p.city}, {p.region}<small>Integrity {p.member.integrity} — {p.why.slice(0, 90)}</small></div>
+          <button className="btn btn-grow btn-sm" disabled={busy} onClick={() => run('application-decide', { profileId: p.id, decision: 'accept' }, `${p.member.name} is now a Champion`)}>Accept</button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run('application-decide', { profileId: p.id, decision: 'reject' }, `${p.member.name}'s application rejected`)}>Reject</button>
+        </div>
+      ))}
+      {admin.activities.map((x) => (
+        <div key={x.id} className="act-row">
+          <span className="ic">{x.type === 'meetup' ? <Users s={15} /> : x.type === 'merchant' ? <WalletIcon s={15} /> : <Spark s={15} />}</span>
+          <div className="t">{x.member} · {x.count}× {LEDGER_LABEL[x.type]} · {x.city}<small>{x.note.slice(0, 90)}</small></div>
+          <button className="btn btn-gold btn-sm" disabled={busy} onClick={() => run('activity-verify', { activityId: x.id, decision: 'approve' }, `Paid ${fmt(x.reward)} Toro$ to ${x.member}`)}>Verify &amp; pay {fmt(x.reward)}</button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => run('activity-verify', { activityId: x.id, decision: 'reject' }, 'Activity rejected')}>Reject</button>
+        </div>
+      ))}
+    </div>
+  );
 }

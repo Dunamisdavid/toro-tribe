@@ -1,22 +1,23 @@
 'use client';
 /*
   App state for Toro Tribe.
-  Wallet, bounties, the Integrity Board and Opportunities (courses, mentors, hackathons,
-  incubator) come from the API and are saved in the database. Ambassadors and News are still
-  simulated in the browser (localStorage) until their APIs are built.
+  Everything that matters lives in the database and comes from the API: wallet, bounties,
+  the Integrity Board, Opportunities, Ambassadors and News read status. localStorage only keeps
+  small browser preferences (sound, saved views, news read by signed-out visitors).
   Phase 3 routes wallet sign-in and escrow through ToroNet.
 */
 import { createContext, use, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'react-dom';
-import { P, TIERS, seed } from './data';
-import { api, type ApiErr, type MeDto, toBounty, toWallet } from './api';
+import { P, seed } from './data';
+import { api, type ApiErr, type MeDto, type SignInMethod, signInRequest, toBounty, toWallet } from './api';
 import type { BountyDto } from './server/bounties';
 import type { MemberDto } from './server/members';
+import type { AmbDto } from './server/ambassadors';
 import type { OppDto } from './server/opportunities';
 import type { AppState, Bounty, Member, ProjectId } from './types';
 import { burst, setMuted, sfx } from './fx';
-import { clamp, clone, fmt, now } from './utils';
-import { Check, Coin, Flag, Lock, Spark, Trash, WalletIcon } from '@/components/icons';
+import { clone, fmt } from './utils';
+import { Check, Coin, Lock, Spark, Trash, WalletIcon } from '@/components/icons';
 
 const KEY = 'toro-tribe-v1';
 let welcomed = false;
@@ -44,7 +45,6 @@ interface Store {
   closeModal: () => void;
   connectModal: (after?: () => void) => void;
   requireWallet: (fn: () => void) => boolean;
-  credit: (amount: number, ig: number, label: ReactNode, origin?: Element | null) => void;
   bounty: (id: string) => Bounty | undefined;
   boardRows: () => Member[];
   myRank: () => number;
@@ -53,7 +53,7 @@ interface Store {
   /** true once the first load from the API has finished */
   ready: boolean;
   refresh: () => Promise<void>;
-  signIn: (walletAddress: string) => Promise<boolean>;
+  signIn: (method: SignInMethod, data?: { address?: string; password?: string }) => Promise<boolean>;
   signOut: () => Promise<void>;
   /** runs a bounty action on the server (claim, unclaim, deliver, review, cancel); false if it failed */
   act: (id: string, action: string, body?: unknown) => Promise<boolean>;
@@ -67,6 +67,15 @@ interface Store {
   oppAct: (action: string, body?: unknown) => Promise<OppDto | null>;
   /** coin sound + burst + toast for Toro$ the server just paid you (doesn't change the balance itself) */
   celebrate: (amount: number, ig: number, label: ReactNode, origin?: Element | null) => void;
+  /** your Ambassador profile, activities and stats; null until the Ambassadors page loads them */
+  amb: AmbDto | null;
+  loadAmb: () => Promise<void>;
+  /** runs an Ambassador action (apply, activity-submit…); the updated data, or null if it failed */
+  ambAct: (action: string, body?: unknown) => Promise<AmbDto | null>;
+  /** marks a news update as read (saved to your account when signed in) */
+  markRead: (id: string) => void;
+  /** subscribes an email to The Weekly Aspiration; true if it worked */
+  subscribe: (email: string) => Promise<boolean>;
 }
 
 export interface BountyInput { title: string; description: string; terms: string[]; category: string; reward: number; minIntegrity: number; projectId: string }
@@ -96,7 +105,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   use(browser('Toro Tribe keeps its demo state in localStorage.'));
 
   const [S, setS] = useState<AppState>(load);
-  // `ref` always holds the latest state; every write goes through update() or the engine below.
+  // `ref` always holds the latest state; every write goes through update().
   const ref = useRef(S);
 
   const update = useCallback((fn: (s: AppState) => void) => {
@@ -136,23 +145,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // members come ranked from the server (/api/members), with your own row marked you: true
     const rows: Member[] = s.members.map((m) => ({ ...m }));
     if (s.wallet.connected && !rows.some((r) => r.you))
-      rows.push({ id: 'you', name: s.wallet.name, handle: s.wallet.handle, project: 'community', earned: s.wallet.earned, integrity: s.wallet.integrity, tier: s.ambassador.status === 'approved' ? s.ambassador.tier : null, region: s.wallet.region, you: true });
+      rows.push({ id: 'you', name: s.wallet.name, handle: s.wallet.handle, project: 'community', earned: s.wallet.earned, integrity: s.wallet.integrity, tier: null, region: s.wallet.region, you: true });
     return rows.sort((a, b) => b.integrity - a.integrity || b.earned - a.earned);
   }, []);
   const myRank = useCallback(() => boardRows().findIndex((r) => r.you) + 1, [boardRows]);
-
-  const credit = useCallback((amount: number, ig: number, label: ReactNode, origin?: Element | null) => {
-    update((s) => {
-      s.wallet.balance += amount;
-      s.wallet.earned += amount;
-      s.wallet.integrity = clamp(s.wallet.integrity + ig, 0, 100);
-    });
-    sfx('coin');
-    burst(origin || document.getElementById('walletSlot'));
-    const chip = document.querySelector('#walletSlot .wchip');
-    if (chip) { chip.classList.remove('pulse'); void (chip as HTMLElement).offsetWidth; chip.classList.add('pulse'); }
-    toast({ msg: <><b>+{fmt(amount)} Toro$</b> · {label} · Integrity +{ig}</>, type: 'success', icon: <Coin s={16} />, dur: 6000 });
-  }, [update, toast]);
 
   const celebrate = useCallback((amount: number, ig: number, label: ReactNode, origin?: Element | null) => {
     sfx('coin');
@@ -167,6 +163,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loaded = useRef(false);
   const [opp, setOpp] = useState<OppDto | null>(null);
   const oppOn = useRef(false); // only fetch Opportunities once its page has asked for them
+  const [amb, setAmb] = useState<AmbDto | null>(null);
+  const ambOn = useRef(false);
   const fail = useCallback((e: unknown) => { sfx('err'); toast({ msg: (e as Error).message, type: 'danger', icon: <Lock s={14} /> }); }, [toast]);
 
   const upsert = useCallback((d: BountyDto) => update((s) => {
@@ -179,13 +177,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const [me, list, board] = await Promise.all([
+      const [me, list, board, news] = await Promise.all([
         api<{ member: MeDto | null }>('/me'),
         api<{ items: BountyDto[] }>('/bounties?status=open,claimed,review,done,cancelled&limit=100'),
         api<{ items: MemberDto[] }>('/members'),
+        api<{ member: boolean; read: string[]; subscribed: boolean }>('/news/state'),
       ]);
       if (oppOn.current) api<OppDto>('/opportunities').then(setOpp).catch(() => { /* next refresh retries */ });
+      if (ambOn.current) api<AmbDto>('/ambassador').then(setAmb).catch(() => { /* next refresh retries */ });
       update((s) => {
+        // signed in: read status and newsletter come from your account; signed out: this browser remembers
+        if (news.member) {
+          // updates read in this browser but not yet on the account (e.g. before signing in) are saved now
+          const onServer = new Set(news.read);
+          Object.keys(s.newsRead).filter((id) => s.newsRead[id] && !onServer.has(id))
+            .forEach((id) => { api(`/news/${id}/read`, { body: {} }).catch(() => { /* retried next refresh */ }); });
+          s.newsRead = { ...s.newsRead, ...Object.fromEntries(news.read.map((id) => [id, true])) };
+          s.subscribed = news.subscribed;
+        }
         s.members = board.items.map((m) => ({ ...m, project: (m.project in P ? m.project : 'community') as ProjectId }));
         if (me.member) s.wallet = toWallet(me.member); else s.wallet.connected = false;
         // cancelled bounties only matter to the Builder who posted them
@@ -242,9 +251,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [fail, refresh]);
 
-  const signIn = useCallback(async (walletAddress: string) => {
+  const loadAmb = useCallback(async () => {
+    ambOn.current = true;
+    try { setAmb(await api<AmbDto>('/ambassador')); } catch (e) { fail(e); }
+  }, [fail]);
+
+  const ambAct = useCallback(async (action: string, body?: unknown) => {
     try {
-      await api<MeDto>('/session', { body: { walletAddress } });
+      const d = await api<AmbDto>(`/ambassador/${action}`, { body: body ?? {} });
+      setAmb(d);
+      void refresh(); // rewards change balance, Integrity, tiers and the board
+      return d;
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  }, [fail, refresh]);
+
+  const markRead = useCallback((id: string) => {
+    if (ref.current.newsRead[id]) return;
+    update((s) => { s.newsRead[id] = true; });
+    if (ref.current.wallet.connected) api(`/news/${id}/read`, { body: {} }).catch(() => { /* stays read in this browser */ });
+  }, [update]);
+
+  const subscribe = useCallback(async (email: string) => {
+    try {
+      await api('/newsletter', { body: { email } });
+      update((s) => { s.subscribed = true; });
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }, [update, fail]);
+
+    const signIn = useCallback(async (method: SignInMethod, data: { address?: string; password?: string } = {}) => {
+    try {
+      await signInRequest(method, data);
       await refresh();
       const w = ref.current.wallet;
       sfx('connect');
@@ -276,17 +319,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setModal({
       title: 'Sign in with ToroNet Wallet',
       sub: 'One identity across the whole ecosystem — your Toro$, your Integrity, your history.',
-      kind: 'connect', // the modal renders the wallet field for this kind
-      okLabel: 'Approve connection',
+           kind: 'connect', // the modal renders the sign-in choices for this kind (Overlays.tsx)
+      okLabel: 'Sign in',
       onCancel: () => { afterConnect.current = null; },
       onOk: (box) => {
-        const addr = (box.querySelector('#cwAddr') as HTMLInputElement | null)?.value.trim() || '';
+        const method = (box.querySelector('[data-method]') as HTMLElement | null)?.dataset.method as SignInMethod | undefined;
+        const address = (box.querySelector('#cwAddr') as HTMLInputElement | null)?.value.trim() || '';
+        const pwdEl = box.querySelector('#cwPwd') as HTMLInputElement | null;
+        const password = pwdEl?.value || '';
+        if (pwdEl) pwdEl.value = ''; // don't keep the password in the page
+        if (method === 'password' && (!address || !password)) { sfx('err'); toast({ msg: 'Enter your ToroNet wallet address and password.', type: 'info' }); return false; }
         const fn = afterConnect.current;
         afterConnect.current = null;
-        void signIn(addr).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
+        void signIn(method || 'browser', { address, password }).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
       },
     });
-  }, [signIn]);
+  }, [signIn, toast]);
 
   const requireWallet = useCallback((fn: () => void) => {
     if (ref.current.wallet.connected) { fn(); return true; }
@@ -332,51 +380,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, [requireWallet, update, fail]);
 
-  /* ---------- async engine: simulated ambassador reviews (until the Ambassadors API is built) ---------- */
+  /* live countdowns ([data-due] spans) */
   useEffect(() => {
     const iv = setInterval(() => {
-      const t = now();
-      const s = ref.current;
-      const credits: [number, number, ReactNode][] = [];
-      const toastsOut: ToastInput[] = [];
-      let sound: null | 'tick' | 'chord' = null;
-      let doBurst = false;
-      let changed = false;
-      const next = clone(s);
-
-      // bounties and the incubator are real now: they are reviewed on the server
-
-      const amb = next.ambassador;
-      if (amb.status === 'pending' && amb.dueAt && t >= amb.dueAt) {
-        amb.status = 'approved'; amb.tier = 'champion'; amb.dueAt = null; changed = true; sound = 'chord'; doBurst = true;
-        toastsOut.push({ msg: <>🐂 You are now a <b>Champion</b> — the first Ambassador tier. Your dashboard is live.</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
-      }
-      amb.activities.forEach((a) => {
-        if (a.status === 'pending' && a.dueAt && t >= a.dueAt) {
-          a.status = 'verified'; a.dueAt = null; amb.verified++; amb.earned += a.reward;
-          if (a.type !== 'meetup') amb.onboarded += a.count;
-          changed = true;
-          credits.push([a.reward, 2, `${a.count}× ${a.type === 'meetup' ? 'attendees' : a.type === 'merchant' ? 'merchants' : 'Aspirers'} verified`]);
-        }
-      });
-      if (amb.status === 'approved') {
-        const nt = amb.verified >= 25 && next.wallet.integrity >= 80 ? 'regional' : amb.verified >= 10 && next.wallet.integrity >= 65 ? 'lead' : amb.tier;
-        if (nt && nt !== amb.tier) {
-          amb.tier = nt; changed = true; sound = 'chord'; doBurst = true;
-          toastsOut.push({ msg: <>Promoted to <b>{TIERS[nt].name}</b> 🎉</>, type: 'success', icon: <Flag s={16} />, dur: 7000 });
-        }
-      }
-
-      if (changed) { ref.current = next; setS(next); }
-      if (sound) sfx(sound);
-      if (doBurst) burst();
-      toastsOut.forEach(toast);
-      credits.forEach(([a, ig, l]) => credit(a, ig, l));
-      // live countdowns
+      const t = Date.now();
       document.querySelectorAll<HTMLElement>('[data-due]').forEach((el) => { const d = +el.dataset.due! - t; el.textContent = d > 0 ? Math.ceil(d / 1000) + 's' : '…'; });
     }, 500);
     return () => clearInterval(iv);
-  }, [credit, toast]);
+  }, []);
 
   /* first-visit welcome */
   useEffect(() => {
@@ -391,10 +402,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(() => ({
     S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal,
-    connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
+    connectModal, requireWallet, bounty, boardRows, myRank, doClaim, cancelBounty,
     ready, refresh, signIn, signOut, act, toggleWatch, saveBounty, opp, loadOpp, oppAct, celebrate,
-  }), [S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal, connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
-    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty, opp, loadOpp, oppAct, celebrate]);
+    amb, loadAmb, ambAct, markRead, subscribe,
+  }), [S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal, connectModal, requireWallet, bounty, boardRows, myRank, doClaim, cancelBounty,
+    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty, opp, loadOpp, oppAct, celebrate,
+    amb, loadAmb, ambAct, markRead, subscribe]);
 
   return <Ctx value={value}>{children}</Ctx>;
 }

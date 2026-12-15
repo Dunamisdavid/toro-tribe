@@ -42,8 +42,8 @@ function LiveChip() {
 }
 
 export default function Home() {
-  const { S, boardRows, myRank, opp, loadOpp } = useStore();
-  useEffect(() => { void loadOpp(); }, [loadOpp]); // course progress + incubator status
+  const { S, boardRows, myRank, opp, loadOpp, amb, loadAmb } = useStore();
+useEffect(() => { void loadOpp(); void loadAmb(); }, [loadOpp, loadAmb]); // course progress, incubator + Ambassador status
   const open = S.bounties.filter((b) => b.status === 'open');
   const escrow = open.reduce((a, b) => a + b.reward, 0);
   const top = boardRows().slice(0, 5);
@@ -140,7 +140,7 @@ export default function Home() {
             <h2 style={{ marginTop: 10 }}>Be a Toronet Ambassador</h2>
             <p>Ambassadors represent ToroNet in their communities, onboard Fulfillers to ConnectWorld, and recruit Aspirers — earning Toro$ per verified attendee, merchant and recruit.</p>
           </div>
-          <Link className="btn btn-lg" style={{ background: 'var(--gMag)', color: '#1E140A' }} href="/ambassadors"><Flag s={15} /> {S.ambassador.status === 'approved' ? 'Open your dashboard' : 'Become an Ambassador'}</Link>
+          <Link className="btn btn-lg" style={{ background: 'var(--gMag)', color: '#1E140A' }} href="/ambassadors"><Flag s={15} /> {amb?.status === 'approved' ? 'Open your dashboard' : 'Become an Ambassador'}</Link>
         </div>
       </section>
 

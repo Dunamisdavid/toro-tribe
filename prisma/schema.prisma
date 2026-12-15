@@ -116,6 +116,12 @@ enum Role {
   ADMIN
 }
 
+/// How a member proves they own their wallet (Phase 3 sign-in)
+enum WalletKind {
+  BROWSER // signs a message with a browser wallet (MetaMask-style)
+  TORONET // ToroNet custodial wallet: address + password checked by the ToroNet API
+}
+
 // ───────────────────────────── people ─────────────────────────────
 
 model User {
@@ -127,6 +133,8 @@ model User {
   role           Role     @default(MEMBER)
   integrity      Int      @default(0) // cached sum of IntegrityEvent.delta, 0–100
   walletVerified Boolean  @default(false)
+  walletKind     WalletKind? // how they sign in: browser wallet signature or ToroNet address + password
+  lastSignInAt   DateTime?
   projectId      String? // main project affiliation shown on the board
   muted          Boolean  @default(false)
   seenGuide      Boolean  @default(false)

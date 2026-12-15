@@ -69,6 +69,7 @@ export const toWallet = (m: MeDto): Wallet => ({
   earned: m.earned,
   integrity: m.integrity,
   verified: m.walletVerified,
+  admin: m.role === 'ADMIN',
 });
 
 

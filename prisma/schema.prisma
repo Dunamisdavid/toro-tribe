@@ -156,8 +156,26 @@ model User {
   ambassador      AmbassadorProfile?
   newsReads       NewsRead[]
   newsletter      NewsletterSubscriber?
+  roleChanges     RoleChange[]           @relation("RoleChangeTarget")
+  roleChangesMade RoleChange[]           @relation("RoleChangeBy")
 
   @@index([integrity])
+}
+
+/// Log of every role change: who changed it, for whom, from what to what, when
+model RoleChange {
+  id        String   @id @default(cuid())
+  userId    String // the member whose role changed
+  byId      String? // the admin who changed it (empty when set from ADMIN_WALLETS)
+  from      Role
+  to        Role
+  note      String? // "ADMIN_WALLETS" when set automatically from settings
+  createdAt DateTime @default(now())
+
+  user User  @relation("RoleChangeTarget", fields: [userId], references: [id], onDelete: Cascade)
+  by   User? @relation("RoleChangeBy", fields: [byId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
 }
 
 model Project {

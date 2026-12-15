@@ -55,7 +55,9 @@ export function Header() {
           {NAV.map((n) => (
             <Link key={n.href} className={`nlink ${isOn(n.href) ? 'on' : ''}`} href={n.href} aria-current={isOn(n.href) ? 'page' : undefined} title={n.long}>{n.label}</Link>
           ))}
+          {w.connected && w.admin && <Link className={`nlink ${isOn('/admin') ? 'on' : ''}`} href="/admin" aria-current={isOn('/admin') ? 'page' : undefined} title="Admin: roles & access">Admin</Link>}
         </nav>
+
         <div className="tright">
           <Link className="btn btn-gold btn-sm" href="/post" id="postCta"><Plus s={12} /> Post a Bounty</Link>
           <button className="ibtn" id="sndBtn" onClick={toggleSound} aria-pressed={!S.muted} title={S.muted ? 'Sound off — click to unmute' : 'Sound on — click to mute'}>
@@ -77,6 +79,7 @@ export function Header() {
       </header>
       <div className={`mmenu ${menu ? 'open' : ''}`} id="mmenu">
         {NAV.map((n) => <Link key={n.href} className="nlink" href={n.href}>{n.long}</Link>)}
+        {w.connected && w.admin && <Link className="nlink" href="/admin">Admin</Link>}
         <Link className="btn btn-gold" href="/post">Post a Bounty</Link>
       </div>
     </>

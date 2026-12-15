@@ -8,7 +8,7 @@ frontend:
         - npm ci
     build:
       commands:
-        - env | grep -e DATABASE_URL -e SESSION_SECRET -e TORONET_API_URL >> .env.production || true
+        - env | grep -e DATABASE_URL -e SESSION_SECRET -e TORONET_API_URL -e ADMIN_WALLETS >> .env.production || true
         - if [ -n "$DATABASE_URL" ]; then npx prisma migrate deploy; fi
         - npm run build
   artifacts:

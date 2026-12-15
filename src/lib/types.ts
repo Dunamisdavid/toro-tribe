@@ -51,6 +51,8 @@ export interface Wallet {
   earned: number;
   integrity: number;
   verified: boolean;
+    /** can open the Admin page */
+  admin: boolean;
 }
 
 export interface SavedView {

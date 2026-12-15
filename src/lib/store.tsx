@@ -93,7 +93,7 @@ function load(): AppState {
     if (raw) {
       const s = JSON.parse(raw);
       // the server decides who is signed in, so start disconnected until /api/me answers
-      if (s && s.v === 1 && s.wallet && Array.isArray(s.bounties)) return { ...s, wallet: { ...s.wallet, connected: false } };
+      if (s && s.v === 1 && s.wallet && Array.isArray(s.bounties)) return { ...s, wallet: { ...s.wallet, connected: false, admin: false } };
     }
   } catch { /* ignore */ }
   const s = seed();

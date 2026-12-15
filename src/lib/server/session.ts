@@ -2,6 +2,7 @@ import 'server-only';
 import { db } from './db';
 import { unauthorized } from './errors';
 import { readSession } from './auth';
+import { applyAdminWallets } from './roles';
 
 /*
   Who is making the request: the member in the signed session cookie (see auth.ts).
@@ -17,10 +18,13 @@ export type Viewer = { id: string; name: string; handle: string; integrity: numb
 export async function getViewer(): Promise<Viewer | null> {
   const uid = await readSession(); // reading the cookie also marks the route as per-request
   if (!uid) return null;
-  return db.user.findUnique({
+  const u = await db.user.findUnique({
     where: { id: uid },
-    select: { id: true, name: true, handle: true, integrity: true, role: true },
+    select: { id: true, name: true, handle: true, integrity: true, role: true, walletAddress: true },
   });
+  if (!u) return null;
+  const a = await applyAdminWallets(u); // wallets in ADMIN_WALLETS become admin
+  return { id: a.id, name: a.name, handle: a.handle, integrity: a.integrity, role: a.role };
 }
 
 export async function requireViewer(): Promise<Viewer> {

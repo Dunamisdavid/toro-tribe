@@ -1,17 +1,12 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { RDS_CA } from './rds-ca';
 
 /*
   Builds the Postgres adapter for Prisma, used by the app (db.ts) and by prisma/seed.ts.
-  Amazon RDS certificates are signed by Amazon's own CA, which Node does not trust
-  by default, so we load the public RDS bundle from certs/ and verify against it.
+  Amazon RDS certificates are signed by Amazon's own CA, which Node does not trust by default,
+  so we verify against the public RDS bundle. It is embedded in rds-ca.ts (generated from
+  certs/rds-global-bundle.pem by scripts/embed-rds-ca.mjs) so it ships with the server code.
 */
-function loadRdsCa() {
-  const file = path.join(process.cwd(), 'certs', 'rds-global-bundle.pem');
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined;
-}
-
 export function makePgAdapter() {
   const raw = process.env.DATABASE_URL;
   if (!raw) throw new Error('DATABASE_URL is not set — copy .env.example to .env and fill it in.');
@@ -22,8 +17,7 @@ export function makePgAdapter() {
   url.searchParams.delete('sslmode');
 
   // sslmode=disable is only for a local database on your own computer.
-  const ca = loadRdsCa();
-  const ssl = sslmode === 'disable' ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: true };
+  const ssl = sslmode === 'disable' ? false : { ca: RDS_CA, rejectUnauthorized: true };
 
   return new PrismaPg({ connectionString: url.toString(), ssl, connectionTimeoutMillis: 30_000 });
 }

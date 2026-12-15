@@ -15,7 +15,7 @@ interface BoardUI { q: string; project: ProjectId | 'all'; cat: Category | 'all'
 let remembered: BoardUI = { q: '', project: 'all', cat: 'all', sort: 'new', view: null };
 
 export default function BountiesPage() {
-  const { S, update, toast, connectModal, openModal } = useStore();
+  const { S, update, toast, connectModal, openModal, ready } = useStore();
   const params = useSearchParams();
   const [ui, setUi] = useState<BoardUI>(() => {
     const p = params.get('project') as ProjectId | null;
@@ -132,7 +132,9 @@ export default function BountiesPage() {
       </div>
 
       <div className="bgrid" id="bGrid">
-        {list.length ? list.map((b, i) => <BountyCard key={b.id} b={b} i={i} />) : (
+        {!ready ? (
+          <div className="empty"><div className="big">⏳</div><div>Loading bounties…</div></div>
+        ) : list.length ? list.map((b, i) => <BountyCard key={b.id} b={b} i={i} />) : (
           <div className="empty">
             <div className="big">🔍</div>
             <div>No bounties match{ui.q && <> “<b>{ui.q}</b>”</>}.</div>

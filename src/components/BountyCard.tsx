@@ -16,14 +16,14 @@ interface Props {
 }
 
 export function BountyCard({ b, i = 0, selMode = false, selected = false, onToggleSel }: Props) {
-  const { S, update, openDrawer, doClaim } = useStore();
+  const { S, openDrawer, doClaim, toggleWatch: watch } = useStore();
   const p = P[b.project], w = S.wallet;
   const locked = w.connected && b.minInt > w.integrity;
   const watched = S.watch.includes(b.id);
 
   const open = () => (selMode && onToggleSel ? onToggleSel(b.id) : openDrawer({ type: 'bounty', id: b.id }));
   const onKey = (e: KeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } };
-  const toggleWatch = () => update((s) => { const k = s.watch.indexOf(b.id); if (k >= 0) s.watch.splice(k, 1); else s.watch.push(b.id); });
+ const toggleWatch = () => watch(b.id);
 
   let btn;
   if (b.status === 'open')

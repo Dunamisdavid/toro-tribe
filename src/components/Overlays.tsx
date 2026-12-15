@@ -2,10 +2,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { DEMO_WALLET } from '@/lib/api';
 import { P, TIERS } from '@/lib/data';
 import { sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
-import { ago, clamp, clone, fmt, now } from '@/lib/utils';
+import { ago, clamp, fmt } from '@/lib/utils';
 import { Arrow, Book, Check, Clock, Coin, Copy, Edit, Flag, Lock, Shield, Target, Trash, WalletIcon, X } from './icons';
 import { Avatar, IBadge, PTag, cssVars } from './ui';
 
@@ -61,7 +62,7 @@ function DrawerPanel() {
 }
 
 function WalletDrawer() {
-  const { S, update, closeDrawer, connectModal, toast, myRank, openDrawer } = useStore();
+  const { S, closeDrawer, connectModal, toast, myRank, openDrawer, signOut } = useStore();
   const w = S.wallet;
   if (!w.connected)
     return (<>
@@ -113,17 +114,24 @@ function WalletDrawer() {
     </div>
     <div className="dw-foot">
       <Link className="btn btn-gold btn-sm" href="/bounties" onClick={closeDrawer}>Earn more <Arrow s={12} /></Link><span className="sp" />
-      <button className="btn btn-danger btn-sm" onClick={() => { update((s) => { s.wallet.connected = false; }); closeDrawer(); toast({ msg: 'Wallet disconnected — your history stays safe.', type: 'info', icon: <WalletIcon s={14} /> }); }}>Disconnect</button>
+      <button className="btn btn-danger btn-sm" onClick={() => { closeDrawer(); void signOut(); }}>Disconnect</button>
     </div>
   </>);
 }
 
 function BountyDrawer({ id }: { id: string }) {
-  const { S, update, closeDrawer, doClaim, cancelBounty, toast } = useStore();
+  const { S, closeDrawer, doClaim, cancelBounty, toast, act, openModal } = useStore();
   const router = useRouter();
   const b = S.bounties.find((x) => x.id === id);
   const [draft, setDraft] = useState(drafts[id] || { note: '', link: '' });
+  const [busy, setBusy] = useState(false);
   const setD = (d: { note: string; link: string }) => { drafts[id] = d; setDraft(d); };
+  /** runs one server action at a time, so double-clicks can't send it twice */
+  const run = async (action: string, body?: unknown) => {
+    if (busy) return false;
+    setBusy(true);
+    try { return await act(id, action, body); } finally { setBusy(false); }
+  };
 
   if (!b) return <div className="dw-body"><p className="mut">This bounty is gone.</p></div>;
   const p = P[b.project], w = S.wallet;
@@ -133,26 +141,37 @@ function BountyDrawer({ id }: { id: string }) {
     e.preventDefault();
     if (draft.note.trim().length < 10) { sfx('err'); toast({ msg: 'Describe your delivery against the terms (10+ characters).', type: 'info' }); return; }
     if (draft.link && !/^https?:\/\//.test(draft.link)) { sfx('err'); toast({ msg: 'Proof link should start with http(s):// — or leave it empty.', type: 'info' }); return; }
-    update((s) => { const x = s.bounties.find((y) => y.id === id)!; x.status = 'review'; x.delivery = { note: draft.note.trim(), link: draft.link, at: now() }; x.dueAt = now() + 6000; });
-    delete drafts[id];
-    sfx('tick');
-    toast({ msg: `Delivery submitted · ${b.builder.name} is reviewing`, type: 'success', icon: <Flag s={15} /> });
+    void run('deliver', { note: draft.note.trim(), proofUrl: draft.link.trim() }).then((ok) => {
+      if (!ok) return;
+      delete drafts[id];
+      setDraft({ note: '', link: '' });
+      sfx('tick');
+      toast({ msg: `Delivery submitted · ${b.builder.name} is reviewing`, type: 'success', icon: <Flag s={15} /> });
+    });
   };
   const cancelClaim = () => {
-    const snap = clone(b);
-    update((s) => { const x = s.bounties.find((y) => y.id === id)!; x.status = 'open'; x.claimer = null; x.delivery = null; });
-    toast({ msg: 'Claim released back to the board', type: 'danger', action: { label: 'Undo', fn: () => update((s) => { const i = s.bounties.findIndex((y) => y.id === id); s.bounties[i] = snap; }) } });
+    void run('unclaim').then((ok) => { if (ok) toast({ msg: 'Claim released back to the board', type: 'danger' }); });
   };
   const approve = () => {
-    update((s) => { const x = s.bounties.find((y) => y.id === id)!; x.status = 'done'; x.review = 'Paid on approval — terms met in full.'; s.wallet.integrity = clamp(s.wallet.integrity + 2, 0, 100); });
-    sfx('chord');
-    toast({ msg: <>Paid <b>{fmt(b.reward)} Toro$</b> to {b.claimer} from escrow · Builder Integrity +2</>, type: 'success', icon: <Check s={15} />, dur: 6000 });
+    void run('review', { decision: 'approve' }).then((ok) => {
+      if (!ok) return;
+      sfx('chord');
+      toast({ msg: <>Paid <b>{fmt(b.reward)} Toro$</b> to {b.claimer} from escrow · Builder Integrity +2</>, type: 'success', icon: <Check s={15} />, dur: 6000 });
+    });
   };
-  const changes = () => {
-    update((s) => { const x = s.bounties.find((y) => y.id === id)!; x.status = 'claimed'; x.simDeliverAt = now() + 7000; x.delivery = null; });
-    sfx('tick');
-    toast({ msg: `Changes requested — ${b.claimer} is iterating`, type: 'info' });
-  };
+  const changes = () => openModal({
+    title: 'Request changes',
+    sub: `Tell ${b.claimer} what to fix. The bounty goes back to them; the reward stays in escrow.`,
+    body: <div className="field"><label htmlFor="chNote">What needs to change? *</label><textarea className="input" id="chNote" rows={3} maxLength={600} placeholder="e.g. Screen 4 is still in English" /></div>,
+    okLabel: 'Send to claimer',
+    onOk: (box) => {
+      const note = (box.querySelector('#chNote') as HTMLTextAreaElement).value.trim();
+      if (note.length < 5) { sfx('err'); toast({ msg: 'Tell the claimer what to change (5+ characters).', type: 'info' }); return false; }
+      void run('review', { decision: 'changes', note }).then((ok) => {
+        if (ok) { sfx('tick'); toast({ msg: `Changes requested — ${b.claimer} is iterating`, type: 'info' }); }
+      });
+    },
+  });
 
   const cyanNote = { background: 'rgba(199,138,72,.06)', borderColor: 'rgba(199,138,72,.3)', color: 'var(--cyan)' };
   let action;
@@ -177,17 +196,18 @@ function BountyDrawer({ id }: { id: string }) {
     else action = <button className="btn btn-gold btn-lg" style={{ width: '100%' }} onClick={() => doClaim(id)}><Check s={14} /> Claim this bounty · earn {fmt(b.reward)} Toro$</button>;
   } else if (b.claimer === 'you' && b.status === 'claimed') {
     action = (<>
+      {b.changesNote && <div className="enote" style={{ margin: '0 0 12px' }}><Edit s={13} /> <b>{b.builder.name} asked for changes:</b> {b.changesNote}</div>}
       <div className="dw-sec" style={{ marginTop: 0 }}>Submit your delivery</div>
       <form onSubmit={deliver}>
         <div className="field"><label htmlFor="dlNote">Delivery note *</label><textarea className="input" id="dlNote" rows={3} placeholder="What you did, against which terms…" value={draft.note} onChange={(e) => setD({ ...draft, note: e.target.value })} /></div>
         <div className="field"><label htmlFor="dlLink">Proof link</label><input className="input" id="dlLink" type="url" placeholder="https://… (doc, repo, photos)" value={draft.link} onChange={(e) => setD({ ...draft, link: e.target.value })} /></div>
-        <button className="btn btn-net" type="submit" style={{ width: '100%' }}><Flag s={13} /> Submit delivery for review</button>
+        <button className="btn btn-net" type="submit" style={{ width: '100%' }} disabled={busy}><Flag s={13} /> {busy ? 'Submitting…' : 'Submit delivery for review'}</button>
       </form>
-      <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={cancelClaim}>Cancel my claim</button>
+      <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={cancelClaim} disabled={busy}>Cancel my claim</button>
     </>);
   } else if (b.claimer === 'you' && b.status === 'review') {
     action = (<>
-      <div className="reviewing"><Clock s={15} /> {b.builder.name} is reviewing your delivery · <span className="mono" data-due={b.dueAt ?? ''} /><span className="dots"><i /><i /><i /></span></div>
+      <div className="reviewing"><Clock s={15} /> {b.builder.name} is reviewing your delivery<span className="dots"><i /><i /><i /></span></div>
       <p className="dim" style={{ fontSize: 12, marginTop: 10 }}>Payment releases automatically from escrow on approval. You&apos;ll feel it.</p>
     </>);
   } else if (b.status === 'done') {
@@ -196,14 +216,14 @@ function BountyDrawer({ id }: { id: string }) {
       {b.review && <div className="reviewquote">“{b.review}”<div className="dim" style={{ fontSize: 11, marginTop: 6, fontStyle: 'normal' }}>— {b.builder.name} <IBadge n={b.builder.integrity} /></div></div>}
     </>);
   } else if (b.mine && b.status === 'claimed') {
-    action = <div className="reviewing" style={cyanNote}><Clock s={15} /> <b>{b.claimer}</b> is working on it · delivery expected in <span className="mono" data-due={b.simDeliverAt ?? ''} /></div>;
+    action = <div className="reviewing" style={cyanNote}><Clock s={15} /> <b>{b.claimer}</b> is working on it · you&apos;ll review the delivery here</div>;
   } else if (b.mine && b.status === 'review') {
     action = (<>
       <div className="dw-sec" style={{ marginTop: 0 }}>Delivery from {b.claimer}</div>
-      <div className="reviewquote" style={{ borderColor: 'var(--cyan)', background: 'rgba(199,138,72,.05)', fontStyle: 'normal' }}>{b.delivery?.note}<div className="mono" style={{ fontSize: 11, marginTop: 8, color: 'var(--cyan)' }}>{b.delivery?.link}</div></div>
+      <div className="reviewquote" style={{ borderColor: 'var(--cyan)', background: 'rgba(199,138,72,.05)', fontStyle: 'normal' }}>{b.delivery?.note}{b.delivery?.link && <a className="mono" href={b.delivery.link} target="_blank" rel="noopener noreferrer" style={{ display: 'block', fontSize: 11, marginTop: 8, color: 'var(--cyan)', wordBreak: 'break-all' }}>{b.delivery.link}</a>}</div>
       <div style={{ display: 'flex', gap: 9, marginTop: 14, flexWrap: 'wrap' }}>
-        <button className="btn btn-grow" style={{ flex: 1 }} onClick={approve}><Check s={13} /> Approve &amp; pay {fmt(b.reward)} T$</button>
-        <button className="btn btn-ghost" onClick={changes}>Request changes</button>
+        <button className="btn btn-grow" style={{ flex: 1 }} onClick={approve} disabled={busy}><Check s={13} /> {busy ? 'Paying…' : <>Approve &amp; pay {fmt(b.reward)} T$</>}</button>
+        <button className="btn btn-ghost" onClick={changes} disabled={busy}>Request changes</button>
       </div>
     </>);
   } else if (b.status === 'cancelled') action = <div className="enote" style={{ margin: 0 }}>Cancelled — {fmt(b.reward)} Toro$ refunded to the Builder&apos;s wallet.</div>;
@@ -236,12 +256,11 @@ function BountyDrawer({ id }: { id: string }) {
 
 /* ================= MODAL ================= */
 function ModalPanel() {
-  const { modal, closeModal, S } = useStore();
+  const { modal, closeModal } = useStore();
   const box = useRef<HTMLDivElement>(null);
   const cancel = () => { modal?.onCancel?.(); closeModal(); };
   useTrap(!!modal, box, cancel);
   const ok = () => { if (!modal) return; const res = modal.onOk?.(box.current!); if (res !== false) closeModal(); };
-  const w = S.wallet;
   return (
     <div className={`modal-wrap ${modal ? 'open' : ''}`} id="modalWrap" role="dialog" aria-modal="true" onClick={(e) => { if (e.target === e.currentTarget) cancel(); }}>
       <div className="modal" id="modalBox" ref={box} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); ok(); } }}>
@@ -249,8 +268,11 @@ function ModalPanel() {
           <h3>{modal.title}</h3>
           {modal.sub && <p className="msub">{modal.sub}</p>}
           {modal.kind === 'connect' && (<>
-            <div className="wcard"><Avatar name={w.name} hue="#C68642" size={46} /><div className="t"><b>{w.name}</b><small>{w.address} · {w.region}</small></div><span className="ib"><Shield s={11} /> {w.integrity}</span></div>
-            <div className="wcard" style={{ justifyContent: 'space-between' }}><span className="mut" style={{ fontSize: 13 }}>Balance</span><span className="tcoin" style={{ fontSize: 16 }}><Coin s={16} /> {fmt(w.balance)} Toro$</span></div>
+            <div className="field">
+              <label htmlFor="cwAddr">Wallet address</label>
+              <input className="input mono" id="cwAddr" defaultValue={DEMO_WALLET} spellCheck={false} autoComplete="off" />
+              <p className="dim" style={{ fontSize: 11, marginTop: 6 }}><Coin s={11} /> Demo sign-in while ToroNet Wallet sign-in is being connected. Use another member&apos;s address to test as them.</p>
+            </div>
             <ul className="perms"><li><Check s={12} /> View your profile &amp; Integrity Score</li><li><Check s={12} /> Sign Toro$ transfers &amp; escrow locks</li><li><Check s={12} /> Verify bounties and ambassador activity</li></ul>
           </>)}
           {modal.body}

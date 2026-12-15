@@ -18,6 +18,8 @@ export interface Bounty {
   /** 'you' when the connected wallet claimed it, otherwise a member name */
   claimer: string | null;
   delivery: { note: string; link: string; at: number } | null;
+  /** the Builder's note when they asked for changes (from the API) */
+  changesNote?: string | null;
   dueAt: number | null;
   mine: boolean;
   createdAt: number;

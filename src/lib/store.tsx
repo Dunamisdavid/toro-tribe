@@ -331,7 +331,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (method === 'password' && (!address || !password)) { sfx('err'); toast({ msg: 'Enter your ToroNet wallet address and password.', type: 'info' }); return false; }
         const fn = afterConnect.current;
         afterConnect.current = null;
-        void signIn(method || 'browser', { address, password }).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
+                void signIn(method || 'password', { address, password }).then((ok) => { if (ok && fn) setTimeout(fn, 0); });
       },
     });
   }, [signIn, toast]);

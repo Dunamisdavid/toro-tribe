@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { DEMO_AUTH, DEMO_WALLET, hasBrowserWallet, type SignInMethod } from '@/lib/api';
+import { DEMO_AUTH, DEMO_WALLET, type SignInMethod } from '@/lib/api';
 import { P, TIERS } from '@/lib/data';
 import { sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
@@ -281,21 +281,16 @@ function ModalPanel() {
 }
 
 
-/* ================= SIGN-IN CHOICES (inside the connect modal) ================= */
+/* ================= SIGN-IN (inside the connect modal) ================= */
 function ConnectChoices() {
-  const [method, setMethod] = useState<SignInMethod>(() => (hasBrowserWallet() ? 'browser' : 'password'));
-  const tabs: [SignInMethod, string][] = [['browser', 'Browser wallet'], ['password', 'ToroNet wallet'], ...(DEMO_AUTH ? [['demo', 'Demo'] as [SignInMethod, string]] : [])];
+  const [method, setMethod] = useState<SignInMethod>('password');
+  const tabs: [SignInMethod, string][] = [['password', 'ToroNet wallet'], ...(DEMO_AUTH ? [['demo', 'Demo'] as [SignInMethod, string]] : [])];
   return (
     <div data-method={method}>
-      <div className="quickchips" role="tablist" style={{ marginBottom: 14 }}>
-        {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={method === k} className={`chip ${method === k ? 'on' : ''}`} onClick={() => setMethod(k)}>{l}</button>)}
-      </div>
-      {method === 'browser' && (
-        <p className="mut" style={{ fontSize: 13, marginBottom: 12 }}>
-          {hasBrowserWallet()
-            ? <>Your wallet will ask you to <b>sign a message</b>. It proves you own the wallet — it costs nothing and sends no transaction.</>
-            : <>No browser wallet found on this device. Install MetaMask, open this page inside your wallet app, or use <b>ToroNet wallet</b>.</>}
-        </p>
+      {tabs.length > 1 && (
+        <div className="quickchips" role="tablist" style={{ marginBottom: 14 }}>
+          {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={method === k} className={`chip ${method === k ? 'on' : ''}`} onClick={() => setMethod(k)}>{l}</button>)}
+        </div>
       )}
       {method === 'password' && (<>
         <div className="field"><label htmlFor="cwAddr">ToroNet wallet address</label>

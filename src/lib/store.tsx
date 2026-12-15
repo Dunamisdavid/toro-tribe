@@ -55,8 +55,12 @@ interface Store {
   signOut: () => Promise<void>;
   /** runs a bounty action on the server (claim, unclaim, deliver, review, cancel); false if it failed */
   act: (id: string, action: string, body?: unknown) => Promise<boolean>;
-  toggleWatch: (id: string) => void;
+   toggleWatch: (id: string) => void;
+  /** posts a new bounty (locks escrow) or edits one of yours (re-balances escrow); the saved bounty, or null if it failed */
+  saveBounty: (input: BountyInput, editId?: string | null) => Promise<Bounty | null>;
 }
+
+export interface BountyInput { title: string; description: string; terms: string[]; category: string; reward: number; minIntegrity: number; projectId: string }
 
 const Ctx = createContext<Store | null>(null);
 export const useStore = () => {
@@ -189,6 +193,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       fail(e);
       if ((e as ApiErr).status === 409) void refresh(); // someone else changed it: show the latest
       return false;
+    }
+  }, [upsert, refreshMe, refresh, fail]);
+
+    const saveBounty = useCallback(async (input: BountyInput, editId?: string | null) => {
+    try {
+      const d = await api<BountyDto>(editId ? `/bounties/${editId}` : '/bounties', { method: editId ? 'PATCH' : 'POST', body: input });
+      upsert(d);
+      void refreshMe(); // balance changed: escrow locked or refunded
+      return toBounty(d);
+    } catch (e) {
+      fail(e);
+      if ((e as ApiErr).status === 409) void refresh();
+      return null;
     }
   }, [upsert, refreshMe, refresh, fail]);
 
@@ -351,9 +368,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(() => ({
     S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal,
     connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
-    ready, refresh, signIn, signOut, act, toggleWatch,
+    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty,
   }), [S, update, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, modal, openModal, closeModal, connectModal, requireWallet, credit, bounty, boardRows, myRank, doClaim, cancelBounty,
-    ready, refresh, signIn, signOut, act, toggleWatch]);
+    ready, refresh, signIn, signOut, act, toggleWatch, saveBounty]);
 
   return <Ctx value={value}>{children}</Ctx>;
 }

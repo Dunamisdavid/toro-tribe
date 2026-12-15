@@ -9,7 +9,7 @@ import { CATS, P } from '@/lib/data';
 import { burst, sfx } from '@/lib/fx';
 import { useStore } from '@/lib/store';
 import type { Bounty, Category, ProjectId } from '@/lib/types';
-import { ago, clamp, fmt, now, uid } from '@/lib/utils';
+import { ago, clamp, fmt, now } from '@/lib/utils';
 
 interface Draft { title: string; desc: string; project: ProjectId; cat: Category; reward: number; minInt: number; editId: string | null }
 const blank = (): Draft => ({ title: '', desc: '', project: 'connectworld', cat: 'Content', reward: 100, minInt: 0, editId: null });
@@ -23,14 +23,14 @@ const CHECKS: [keyof ReturnType<typeof checksFor>, string][] = [
 const minIntLabel = (n: number) => (n === 0 ? 'Open to all — fastest claims' : `${n}+ — ${n >= 70 ? 'veterans only' : n >= 50 ? 'trusted Aspirers' : 'rising members'}`);
 const STATUS_LINE: Record<Bounty['status'], (b: Bounty) => string> = {
   open: () => 'Waiting for Aspirers — escrow locked',
-  claimed: (b) => `${b.claimer} is working — delivery expected shortly`,
+  claimed: (b) => `${b.claimer} is working on it`,
   review: () => 'Delivery ready — review & pay',
   cancelled: () => 'Cancelled — escrow refunded',
   done: () => 'Completed & paid',
 };
 
 export default function PostPage() {
-  const { S, update, toast, requireWallet, openDrawer, cancelBounty } = useStore();
+  const { S, toast, requireWallet, openDrawer, cancelBounty, saveBounty, ready: loaded } = useStore();
   const router = useRouter();
   const params = useSearchParams();
   const editParam = params.get('edit');
@@ -44,8 +44,11 @@ export default function PostPage() {
       : blank();
   };
   const [p, setP] = useState<Draft>(() => draftFor(editParam));
-  const [loadedFor, setLoadedFor] = useState(editParam);
-  if (loadedFor !== editParam) { setLoadedFor(editParam); setP(draftFor(editParam)); } // ?edit= changed while on the page
+  // reload the form when ?edit= changes, or once the bounties arrive from the server
+  const loadKey = `${editParam}|${loaded}`;
+  const [loadedFor, setLoadedFor] = useState(loadKey);
+  if (loadedFor !== loadKey) { setLoadedFor(loadKey); setP(draftFor(editParam)); }
+  const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState<{ id: string; reward: number } | null>(null);
   const set = (patch: Partial<Draft>) => setP((d) => ({ ...d, ...patch }));
 
@@ -53,7 +56,7 @@ export default function PostPage() {
   const old = p.editId ? S.bounties.find((b) => b.id === p.editId) : undefined;
   const delta = old ? p.reward - old.reward : p.reward;
   const canPay = !w.connected || delta <= w.balance;
-  const ready = ch.title && ch.desc && ch.reward && canPay;
+  const ready = ch.title && ch.desc && ch.reward && canPay && !busy;
   const mine = S.bounties.filter((b) => b.mine).slice().reverse();
 
   const submit = (e: FormEvent) => {
@@ -63,33 +66,28 @@ export default function PostPage() {
       toast({ msg: 'Rule 1: make the terms clear — complete the checklist first.', type: 'info', icon: <Shield s={14} /> });
       return;
     }
-    requireWallet(() => {
-      if (delta > S.wallet.balance) {
-        sfx('err');
-        toast({ msg: `Not enough Toro$ — you need ${fmt(delta - S.wallet.balance)} more. Earn on the board first.`, type: 'info', icon: <Coin s={15} /> });
-        return;
-      }
-      const terms = [p.desc.trim().split('.')[0] + '.', 'Submit a proof link plus a short delivery note.', 'Builder reviews within 48h — payment releases automatically on approval.'];
+    if (busy) return;
+    requireWallet(async () => {
+      // the server checks your balance and refuses if there isn't enough Toro$
+      const first = p.desc.trim().split('.')[0].trim();
+      const terms = [
+        (first.length > 150 ? first.slice(0, 150).trimEnd() + '…' : first + '.'),
+        'Submit a proof link plus a short delivery note.',
+        'Builder reviews within 48h — payment releases automatically on approval.',
+      ];
+      const input = { title: p.title.trim(), description: p.desc.trim(), terms, category: p.cat, reward: p.reward, minIntegrity: p.minInt, projectId: p.project };
+      setBusy(true);
+      const saved = await saveBounty(input, old?.id);
+      setBusy(false);
+      if (!saved) return; // the error is already shown as a toast
+      sfx('chord');
       if (old) {
-        update((s) => {
-          s.wallet.balance -= delta;
-          Object.assign(s.bounties.find((b) => b.id === old.id)!, { title: p.title.trim(), desc: p.desc.trim(), project: p.project, cat: p.cat, reward: p.reward, minInt: p.minInt, terms });
-        });
-        sfx('chord');
         toast({ msg: `Bounty updated · escrow ${delta >= 0 ? '+' + fmt(delta) : '−' + fmt(-delta)} Toro$${delta < 0 ? ' refunded to you' : ''}`, type: 'success' });
-        setSuccess({ id: old.id, reward: p.reward });
       } else {
-        const b: Bounty = {
-          id: uid(), title: p.title.trim(), desc: p.desc.trim(), project: p.project, cat: p.cat, reward: p.reward, minInt: p.minInt,
-          builder: { name: S.wallet.name, integrity: S.wallet.integrity }, status: 'open', claimer: null, delivery: null, dueAt: null,
-          mine: true, createdAt: now(), review: null, terms, simClaimAt: now() + 9000, simDeliverAt: null,
-        };
-        update((s) => { s.wallet.balance -= delta; s.bounties.unshift(b); });
-        sfx('chord');
         burst(submitBtn.current);
-        setSuccess({ id: b.id, reward: b.reward });
-        toast({ msg: <><b>{fmt(b.reward)} Toro$</b> locked in ToroTeams escrow — bounty live</>, type: 'success', icon: <Lock s={15} />, dur: 6000 });
+        toast({ msg: <><b>{fmt(saved.reward)} Toro$</b> locked in ToroTeams escrow — bounty live</>, type: 'success', icon: <Lock s={15} />, dur: 6000 });
       }
+      setSuccess({ id: saved.id, reward: saved.reward });
       setP(blank());
       if (editParam) router.replace('/post');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -105,7 +103,7 @@ export default function PostPage() {
     mine: false, createdAt: now(), review: null, terms: [], simClaimAt: null, simDeliverAt: null,
   };
 
-  const submitLabel = !w.connected ? 'Connect wallet to lock' : !canPay ? 'Not enough Toro$' : p.editId ? 'Update escrow & terms' : `Lock ${fmt(p.reward)} Toro$ in escrow`;
+  const submitLabel = busy ? 'Locking in escrow…' : !w.connected ? 'Connect wallet to lock' : !canPay ? 'Not enough Toro$' : p.editId ? 'Update escrow & terms' : `Lock ${fmt(p.reward)} Toro$ in escrow`;
 
   return (
     <div className="wrap">

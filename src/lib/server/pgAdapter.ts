@@ -18,14 +18,14 @@ export function makePgAdapter() {
 
   // sslmode in the URL would override the ssl options below, so strip it here.
   const url = new URL(raw);
+  const sslmode = url.searchParams.get('sslmode');
   url.searchParams.delete('sslmode');
 
+  // sslmode=disable is only for a local database on your own computer.
   const ca = loadRdsCa();
-  return new PrismaPg({
-    connectionString: url.toString(),
-    ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: true },
-    connectionTimeoutMillis: 30_000,
-  });
+  const ssl = sslmode === 'disable' ? false : ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: true };
+
+  return new PrismaPg({ connectionString: url.toString(), ssl, connectionTimeoutMillis: 30_000 });
 }
 
 // The database is far away (Oregon), so give transactions more time than Prisma's 2s/5s defaults.
